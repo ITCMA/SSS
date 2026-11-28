@@ -114,6 +114,8 @@ Listing and ending the applications and processes of a session, and reading the 
 | `TimeoutSeconds` | `60` | Time limit of a process request (connecting to the VDA is slower than a Broker call). |
 | `ProfileInfo` | `true` | Shows profile type and size in the expert view (button "Check profile type and size"). Uses the same JEA endpoint, so it needs `Enabled = true`. |
 | `ProfileScanSeconds` | `20` | Time limit of the profile folder scan on the VDA; `0` = type only, no size. |
+| `LiveMetrics` | `true` | Reads latency and bandwidth of an active session live on its VDA and shows them where the Citrix Monitor has no value. Uses the same JEA endpoint, so it needs `Enabled = true`. |
+| `LiveSeconds` | `15` | Seconds between two live measurements of the same session (10 to 300). Within this time everybody gets the same reading. |
 
 ## Quality thresholds (`Sss:Quality`)
 

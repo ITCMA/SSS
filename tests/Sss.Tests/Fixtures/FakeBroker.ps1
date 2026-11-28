@@ -59,10 +59,16 @@ function New-PSSession {
     [CmdletBinding()]
     param([string]$ComputerName, [string]$ConfigurationName)
     [void]$script:JeaMachines.Add("$ComputerName|$ConfigurationName")
-    [pscustomobject]@{ Machine = $ComputerName }
+    # a runspace of its own that knows only the commands of the endpoint, like the restricted session on a VDA
+    $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    foreach ($n in 'Get-SssProcess', 'Stop-SssProcess', 'Get-SssPolicy', 'Get-SssHdx', 'Get-SssProfile') {
+        $state.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry($n, (Get-Item "function:$n").Definition)))
+    }
+    $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($state)
+    $runspace.Open()
+    [pscustomobject]@{ Machine = $ComputerName; Runspace = $runspace }
 }
-function Import-PSSession { [CmdletBinding()] param($Session, [string[]]$CommandName, [switch]$AllowClobber, [switch]$DisableNameChecking) }
-function Remove-PSSession { [CmdletBinding()] param($Session) }
+function Remove-PSSession { [CmdletBinding()] param($Session) $Session.Runspace.Dispose() }
 function Get-SssProcess {
     [CmdletBinding()]
     param([string]$UserSid)
@@ -87,8 +93,9 @@ function Get-SssPolicy {
 }
 function Get-SssHdx {
     [CmdletBinding()]
-    param([string]$UserSid, [switch]$IdsOnly)
+    param([string]$UserSid, [switch]$IdsOnly, [switch]$LiveOnly)
     if ($UserSid -eq 'S-1-5-21-1-1-1-1001') {
+        if ($LiveOnly) { [pscustomobject]@{ SessionId = 2; Started = '2026-11-10T08:00:00.0000000Z'; Instance = 'Session 2'; Counters = @([pscustomobject]@{ Name = 'Latency - Last Recorded'; Value = 31 }); Printers = @(); Drives = @(); Notes = @() }; return }
         [pscustomobject]@{ SessionId = 2; Started = '2026-11-10T08:00:00.0000000Z'; Instance = 'Session 2'
             Counters = @([pscustomobject]@{ Name = 'Output Session Bandwidth'; Value = 1840.5 }, [pscustomobject]@{ Name = 'Latency - Session Average'; Value = 42 })
             Printers = @([pscustomobject]@{ Name = 'Office (from PC) in session 2'; Driver = 'HP Universal'; Default = $true })

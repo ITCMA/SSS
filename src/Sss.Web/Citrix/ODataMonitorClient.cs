@@ -227,7 +227,44 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         var dateField = options.Monitor.MetricsDateField;
         var query = $"Sessions?$filter={Esc($"UserId eq {uid.ToString(CultureInfo.InvariantCulture)} and EndDate eq null")}" +
                     $"&$expand={Esc($"{await ExpandAsync(ct)},SessionMetrics($orderby={dateField} desc;$top={MetricSamples})")}";
-        return await WithLoadIndexAsync(await PagedAsync(query, ct), ct);
+        return await WithLoadIndexAsync(await WithLatestMetricsAsync(await PagedAsync(query, ct), ct), ct);
+    }
+
+    // Some sites keep no usable rows in SessionMetrics but a current record per session in SessionMetricsLatest. It fills only what is still
+    // missing; as everywhere, 0 means "not measured". Best effort.
+    private async Task<IReadOnlyList<MonitorSession>> WithLatestMetricsAsync(IReadOnlyList<MonitorSession> sessions, CancellationToken ct)
+    {
+        var keys = sessions.Where(m => (m.IcaRttMs is null || m.BandwidthKbps is null) && Guid.TryParse(m.SessionKey, out _))
+            .Select(m => Guid.Parse(m.SessionKey).ToString("D")).Distinct().Take(100).ToList();
+        if (keys.Count == 0) return sessions;
+        try
+        {
+            var rtt = options.Monitor.IcaRttField;
+            var bandwidth = options.Monitor.BandwidthField;
+            var fields = new List<string>();
+            foreach (var f in new[] { rtt, bandwidth, "ModifiedDate" })
+                if (await HasAsync("SessionMetricsLatest", f, ct)) fields.Add(f);
+            if (!fields.Contains(rtt) && !fields.Contains(bandwidth)) return sessions;
+            var latest = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+            foreach (var batch in keys.Chunk(10))
+            {
+                var literals = new List<string>();
+                foreach (var k in batch) literals.Add($"SessionKey eq {await GuidLiteralAsync("SessionKey", k, ct)}");
+                using var doc = await GetJsonAsync($"SessionMetricsLatest?$filter={Esc(string.Join(" or ", literals))}&$select=SessionKey,{string.Join(',', fields)}&$top={batch.Length}", ct);
+                if (doc.RootElement.TryGetProperty("value", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    foreach (var r in arr.EnumerateArray())
+                        if (Str(r, "SessionKey") is { } key) latest[key] = r.Clone();
+            }
+            double? Positive(JsonElement r, string field) => TryGet(r, field, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d) && d > 0 ? d : null;
+            return sessions.Select(m =>
+            {
+                if (!latest.TryGetValue(m.SessionKey, out var r)) return m;
+                var ms = m.IcaRttMs ?? (Positive(r, rtt) is { } x ? (int)Math.Round(x) : null);
+                var kbps = m.BandwidthKbps ?? (Positive(r, bandwidth) is { } y ? (int)Math.Min(int.MaxValue, y / Math.Max(1, options.Monitor.BandwidthDivisor)) : null);
+                return ms == m.IcaRttMs && kbps == m.BandwidthKbps ? m : m with { IcaRttMs = ms, BandwidthKbps = kbps, MeasuredAt = m.MeasuredAt ?? Date(r, "ModifiedDate") };
+            }).ToList();
+        }
+        catch (ProviderUnavailableException) { return sessions; }
     }
 
     // Monitor writes several kinds of rows; the newest one does not always carry every metric, so a few samples are read.
@@ -1000,7 +1037,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
             foreach (var r in arr.EnumerateArray().Select(e => (Date: Date(e, options.Monitor.MetricsDateField), E: e)).Where(x => x.Date is not null).OrderBy(x => x.Date))
             {
                 var values = map is not null ? map(r.E)
-                    : Props(r.E).Where(p => p.Value.ValueKind == JsonValueKind.Number && p.Name != "Id" && !p.Name.EndsWith("Id", StringComparison.Ordinal) && !p.Name.EndsWith("Key", StringComparison.Ordinal))
+                    : Props(r.E).Where(p => p.Value.ValueKind == JsonValueKind.Number && IsMeasurement(p.Name))
                         .Select(p => (p.Name, p.Value.GetDouble()));
                 foreach (var (name, value) in values)
                 {
@@ -1148,7 +1185,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
 
         var names = samples.SelectMany(x => Props(x.E)).Where(p => p.Value.ValueKind == JsonValueKind.Number)
             .Select(p => p.Name).Distinct()
-            .Where(n => n != "Id" && !n.EndsWith("Id", StringComparison.Ordinal) && !n.EndsWith("Key", StringComparison.Ordinal));
+            .Where(IsMeasurement);
         foreach (var name in names)
         {
             var bandwidth = name.Contains("Bandwidth", StringComparison.OrdinalIgnoreCase);
@@ -1163,6 +1200,10 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         }
         return result;
     }
+
+    // Numbers that name a record or a state (ids, keys, connection state) are not measurements and are never drawn over time.
+    private static bool IsMeasurement(string name) => name != "Id" && !name.EndsWith("Id", StringComparison.Ordinal) && !name.EndsWith("Key", StringComparison.Ordinal)
+        && !name.EndsWith("State", StringComparison.Ordinal);
 
     private static bool TryGet(JsonElement e, string name, out JsonElement value)
     {

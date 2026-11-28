@@ -36,6 +36,8 @@ public static partial class ConfigValidator
 
         if (!o.Citrix.Processes.Audience.Equals("All", StringComparison.OrdinalIgnoreCase) && !o.Citrix.Processes.Audience.Equals("Helpdesk", StringComparison.OrdinalIgnoreCase))
             Error($"Unknown Sss:Citrix:Processes:Audience '{o.Citrix.Processes.Audience}'. Use 'All' or 'Helpdesk'.");
+        if (o.Citrix.Processes.LiveSeconds is < 10 or > 300)
+            Warn("Sss:Citrix:Processes:LiveSeconds is used between 10 and 300 seconds.");
         if (!ConfigNameRegex().IsMatch(o.Citrix.Processes.Configuration))
             Error("Sss:Citrix:Processes:Configuration may only contain letters, digits, '.', '_' and '-'.");
 
@@ -75,6 +77,10 @@ public static partial class ConfigValidator
             Warn("Sss:Audit:Directory is a network share but PerServerFiles is false: several servers would write into the same files. Set PerServerFiles to true.");
         try { AuditSinkFactory.Create(o.Audit.Sinks, "check"); }
         catch (InvalidOperationException ex) { Error(ex.Message); }
+        var sinks = o.Audit.Sinks;
+        foreach (var st in sinks.Unc.Cast<SinkOptionsBase>().Concat(sinks.Syslog).Concat(sinks.Http).Concat(sinks.Snmp).SelectMany(s => s.Streams))
+            if (!(st.Equals("audit", StringComparison.OrdinalIgnoreCase) || st.Equals("ops", StringComparison.OrdinalIgnoreCase)))
+                Warn($"Sss:Audit:Sinks: unknown stream '{st}' in Streams; only \"audit\" and \"ops\" are sent.");
 
         var i = o.Instances;
         if (i.HeartbeatSeconds < 10) Warn("Sss:Instances:HeartbeatSeconds below 10 is raised to 10.");

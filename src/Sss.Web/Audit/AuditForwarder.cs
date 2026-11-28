@@ -30,7 +30,7 @@ public sealed partial class AuditForwarder(
     {
         var loops = new List<Task>();
         foreach (var sink in sinks)
-            foreach (var stream in streams.Where(st => sink.Options.Streams.Contains(st.Stream, StringComparer.OrdinalIgnoreCase)))
+            foreach (var stream in streams.Where(st => sink.Options.ActiveStreams().Contains(st.Stream, StringComparer.OrdinalIgnoreCase)))
                 loops.Add(Task.Run(() => LoopAsync(stream, sink, ct), ct));
         loops.Add(Task.Run(() => RetentionLoopAsync(ct), ct));
         await Task.WhenAll(loops);
@@ -177,7 +177,7 @@ public sealed partial class AuditForwarder(
                 foreach (var stream in streams)
                 {
                     // never delete what a sink has not passed yet
-                    var barrier = sinks.Where(s => s.Options.Streams.Contains(stream.Stream, StringComparer.OrdinalIgnoreCase))
+                    var barrier = sinks.Where(s => s.Options.ActiveStreams().Contains(stream.Stream, StringComparer.OrdinalIgnoreCase))
                         .Select(s => LoadCursor(stream, s)?.File ?? "").Append("~").Order(StringComparer.Ordinal).First();
                     foreach (var f in Files(stream))
                     {

@@ -270,23 +270,35 @@ if ($Vda) {
         try {
             $session = New-PSSession -ComputerName $Vda -ConfigurationName $JeaConfiguration -ErrorAction Stop
             Ok "Connected to the endpoint '$JeaConfiguration' on $Vda as $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
-            Import-PSSession -Session $session -CommandName 'Get-SssProcess', 'Stop-SssProcess', 'Get-SssProfile', 'Get-SssPolicy' -AllowClobber -DisableNameChecking -ErrorAction SilentlyContinue | Out-Null
+            # called through the PowerShell API: nothing the VDA sends becomes code here (as in SSS itself)
+            function Invoke-Endpoint([string]$command, [hashtable]$arguments) {
+                $ps = [System.Management.Automation.PowerShell]::Create()
+                try {
+                    $ps.Runspace = $session.Runspace
+                    [void]$ps.AddCommand($command)
+                    if ($arguments) { foreach ($n in @($arguments.Keys)) { [void]$ps.AddParameter($n, $arguments[$n]) } }
+                    $answer = @($ps.Invoke())
+                    if ($answer.Count -eq 0 -and $ps.Streams.Error.Count -gt 0) { throw $ps.Streams.Error[0].Exception }
+                    return $answer
+                } finally { $ps.Dispose() }
+            }
+            $offered = @(Invoke-Endpoint 'Get-Command' $null | ForEach-Object { [string]$_.Name })
             Ok 'Process commands are offered'
-            $procs = @(Get-SssProcess -UserSid $sid)
+            $procs = @(Invoke-Endpoint 'Get-SssProcess' @{ UserSid = $sid })
             Ok ("Get-SssProcess returned {0} process(es) of the user" -f $procs.Count)
             foreach ($p in ($procs | Where-Object { $_.Window } | Select-Object -First 5)) { Info ("Application: {0} (PID {1}) '{2}'" -f $p.Name, $p.Id, $p.Window) }
-            if (Get-Command Get-SssProfile -ErrorAction SilentlyContinue) {
-                $prof = Get-SssProfile -UserSid $sid -ScanSeconds 5
+            if ($offered -contains 'Get-SssProfile') {
+                $prof = @(Invoke-Endpoint 'Get-SssProfile' @{ UserSid = $sid; ScanSeconds = 5 })[0]
                 Ok ("Get-SssProfile: type {0}, folder size {1}{2}, container {3}, local path {4}" -f $prof.Type, $(if ($null -ne $prof.SizeMb) { "$($prof.SizeMb) MB" } else { 'not read' }), $(if ($prof.SizePartial) { ' (partial)' } else { '' }), $(if ($null -ne $prof.ContainerMb) { "$($prof.ContainerMb) MB" } else { 'not read' }), $(if ($prof.LocalPath) { 'found' } else { 'missing' }))
                 if ($prof.Notes) { Info ('Profile notes: ' + (@($prof.Notes) -join ', ')) }
             } else { Info 'Get-SssProfile is not offered: run Install-SssJea.ps1 again on this VDA to add the profile command.' }
-            if (Get-Command Get-SssPolicy -ErrorAction SilentlyContinue) {
-                $pol = @(Get-SssPolicy -UserSid $sid)
+            if ($offered -contains 'Get-SssPolicy') {
+                $pol = @(Invoke-Endpoint 'Get-SssPolicy' @{ UserSid = $sid })
                 Ok ("Get-SssPolicy returned {0} policy value(s)" -f $pol.Count)
                 # names and places only (no values), to map them to the names Studio shows
                 foreach ($line in @($pol | ForEach-Object { '{0} | {1}' -f $_.Path, $_.Name } | Sort-Object -Unique | Select-Object -First 400)) { Info ('Policy value: ' + $line) }
             } else { Info 'Get-SssPolicy is not offered: run Install-SssJea.ps1 again on this VDA to add the policy command.' }
-            $other = Stop-SssProcess -UserSid $sid -ProcessId 2147483647
+            $other = [string]@(Invoke-Endpoint 'Stop-SssProcess' @{ UserSid = $sid; ProcessId = 2147483647 })[0]
             if ($other -eq 'not-found' -or $other -eq 'not-owned') { Ok "Safety check: a process id that does not exist is refused ($other)" }
             else { Bad "Safety check failed: Stop-SssProcess answered '$other' for a process id that does not exist" }
         } catch {

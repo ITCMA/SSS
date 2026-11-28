@@ -2,6 +2,8 @@
 
 [Deutsch](CONTROLLERS.de.md)
 
+> **Preview** for sites with several Delivery Controllers: implemented and unit-tested, not yet verified on a real site.
+
 SSS can work with a fixed list of Delivery Controllers, find them itself, or talk to a virtual address in front of them. All three are supported, and they can be combined. A *site* has several controllers that share one database, so every controller answers with the same data; spreading the requests is therefore safe.
 
 | Option | When it fits | Configuration |

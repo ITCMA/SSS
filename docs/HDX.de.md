@@ -14,7 +14,7 @@ Der Reiter **HDX** in der Expertenansicht beantwortet die Fragen, die der Suppor
 | Kanalkacheln | **Laufwerke, Zwischenablage, Drucken, Audio, USB-Geräte, Grafik, Netzwerk und Sitzung**, je *erlaubt*, *eingeschränkt* (nur lesen, nur zum Client ...), *gesperrt*, *konfiguriert* oder *nicht gesetzt*, mit der Live-Nutzung je Kanal als Balken | die **wirksamen Citrix-Richtlinien** (wie im Reiter Policies) und die VDA-Zähler |
 | Befunde | im Klartext: „USB-Geräte: per Richtlinie abgeschaltet, eine fehlende Funktion dort ist also gewollt“, „eine Richtlinie begrenzt die Sitzung auf 4000 kbit/s, aktuell werden 3650 kbit/s genutzt“ | Regeln in SSS |
 | Drucker | die Drucker, die der Client in der Sitzung angelegt hat | VDA (Windows-Drucker der Sitzung) |
-| Laufwerke | in der Sitzung verbundene Laufwerke (Client-Laufwerke erscheinen als `\\Client\C$`), über die Anmeldesitzungen des Benutzers gefunden (**experimentell**) | VDA (WMI) |
+| Laufwerke | Netzlaufwerke der Sitzung, jedes einmal (mit *laut Benutzerprofil*, wenn nur das Profil es kennt), und getrennt davon die Laufwerke des Endgeräts mit Bezeichnung und Typ, wie Citrix sie für die Sitzung meldet (**experimentell**) | VDA (WMI, auch `root\citrix\hdx`, und Registry) |
 | Geräte | Grafikadapter (GPU) mit Speicher und Treiber, Audiogeräte, USB-Geräte und virtuelle Citrix-Geräte des VDA | VDA (WMI) |
 | Endgerät | Name, Adresse, Plattform und Version der Workspace-App | Broker und Monitor |
 | Verlauf | Latenz- und Bandbreitenreihen der Sitzung | Monitor |
@@ -38,9 +38,11 @@ Der Live-Teil braucht den nur lesenden JEA-Befehl `Get-SssHdx`, der mit `Install
 
 Namen von Zählern unterscheiden sich je nach VDA-Version. Jeder Teil wird einzeln versucht; schlägt einer fehl, zeigen die anderen weiter, und der Helpdesk findet unter *Hinweise des VDA* eine kurze Notiz (zum Beispiel die gefundenen Zählerinstanzen). Fehlt der neue Befehl auf dem VDA, zeigt der Reiter weiter die aus den Richtlinien bewerteten Gruppen und sagt, dass Live-Werte fehlen.
 
+Dieselben Zähler speisen die [Live-Messung](DATA-SOURCES.de.md#live-messung-auf-dem-vda) von Latenz und Bandbreite in Sitzungsliste und Expertenansicht.
+
 ## Grenzen
 
-- Welche Laufwerke **wirklich** verbunden sind, wird von außerhalb der Sitzung gelesen und kann unvollständig sein; sieh die Liste als Hinweis.
+- Welche Laufwerke **wirklich** verbunden sind, wird von außerhalb der Sitzung gelesen und kann unvollständig sein; sieh die Liste als Hinweis. Meldet der VDA kein Laufwerk des Endgeräts, sagt der Reiter das. Die Kachel Laufwerke zeigt, was die Richtlinien erlauben.
 - Drucker werden über die Sitzungsnummer in ihrem Namen (in jeder Sprache) der Sitzung zugeordnet, die Ansicht eines Benutzers listet also nie die Drucker anderer Sitzungen. Audio-, USB- und Citrix-Geräte werden je VDA gelesen: Auf einem Einzelsitzungs-VDI sind es die Geräte der Sitzung; auf einem Server mit mehreren Sitzungen lassen sie sich nicht trennen und werden zum Schutz der anderen Benutzer **nicht angezeigt** (die Grafikadapter als Hardware schon). Welche USB- oder Audiogeräte der Client **anbietet**, sieht der VDA erst, wenn sie umgeleitet sind.
 - Die Druckerliste hängt davon ab, wie der VDA die Drucker einer Sitzung benennt.
 - Richtlinien, die Citrix unter einem SSS unbekannten Namen anlegt, erscheinen als *konfiguriert* oder werden keiner Gruppe zugeordnet. Im Reiter Policies bleiben sie sichtbar.

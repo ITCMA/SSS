@@ -174,8 +174,11 @@ public abstract class SinkOptionsBase
     /// <summary>Name in the status page and for the position file; defaults to the sink type and number.</summary>
     public string Name { get; set; } = "";
 
-    /// <summary>"audit", "ops" or both.</summary>
-    public string[] Streams { get; set; } = ["audit", "ops"];
+    /// <summary>"audit", "ops" or both. Not set or empty = both.</summary>
+    public string[] Streams { get; set; } = [];   // no default entries: the configuration binder would append to them
+
+    /// <summary>The streams this destination receives.</summary>
+    public IReadOnlyList<string> ActiveStreams() => Streams.Length > 0 ? Streams : ["audit", "ops"];
 
     /// <summary>Only events whose action starts with one of these (for example "helpdesk", "alert:"). Empty = all.</summary>
     public string[] Include { get; set; } = [];

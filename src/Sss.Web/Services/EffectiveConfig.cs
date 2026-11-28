@@ -50,6 +50,7 @@ public static partial class EffectiveConfig
         var key = "Sss:" + path;
         var source = SourceOf(root, listIndexed ? key + ":0" : key) ?? (listIndexed ? SourceOf(root, key) : null);
         // the shipped defaults (appsettings.json) are listed under their own name but do not count as "changed"
+        if (value.Length > 0 && name == "Url" && path.Contains("Sinks:Http", StringComparison.OrdinalIgnoreCase)) value = Audit.HttpSink.PublicAddress(value);
         rows.Add(new ConfigRow(path, value.Length > 0 && SecretName().IsMatch(name) ? "••••••" : value, source ?? "default", source is not null && source != "appsettings.json"));
     }
 

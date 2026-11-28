@@ -126,6 +126,12 @@ public sealed record HdxPrinter(string Name, string? Driver, bool Default);
 public sealed record HdxLive(int SessionId, string? Instance, IReadOnlyList<HdxCounter> Counters, IReadOnlyList<HdxPrinter> Printers, IReadOnlyList<string> Drives, IReadOnlyList<string> Notes, DateTimeOffset? Started = null, IReadOnlyList<HdxDevice>? Devices = null);
 
 /// <summary>A device the VDA knows: <c>Kind</c> is gpu, audio, usb or citrix; <c>Detail</c> is a short extra (driver, memory, status).</summary>
+/// <summary>One live reading of a session on its VDA; null = the VDA names no such value.</summary>
+public sealed record LiveSample(DateTimeOffset At, int? RttMs, int? OutputKbps, int? InputKbps, int? LineKbps);
+
+/// <summary>State: ok, nocounters, ambiguous (several sessions cannot be told apart), notfound, unavailable or busy.</summary>
+public sealed record LiveResult(string State, LiveSample? Sample, int NextSeconds);
+
 public sealed record HdxDevice(string Kind, string Name, string? Detail);
 
 /// <summary>Where to shadow a session: the VDA, the Windows session id on it, and the link for the starter on the helpdesk PC. <c>Problem</c> is set instead when it cannot be found out (ambiguous, notfound).</summary>
@@ -141,7 +147,11 @@ public sealed record HdxChannel(string Id, string State, string? Mode, IReadOnly
 public sealed record HdxHint(string Id, string Level, IReadOnlyDictionary<string, string>? Args = null);
 
 /// <summary>The HDX view of a session. <c>Live</c> is null when the VDA delivered no live values (older JEA endpoint, counters missing); <c>LiveNote</c> then says why.</summary>
-public sealed record HdxView(string? Machine, int? SessionId, IReadOnlyList<HdxChannel> Channels, HdxLive? Live, string? LiveNote, IReadOnlyList<HdxHint> Hints);
+public sealed record HdxView(string? Machine, int? SessionId, IReadOnlyList<HdxChannel> Channels, HdxLive? Live, string? LiveNote, IReadOnlyList<HdxHint> Hints, IReadOnlyList<HdxDrive> Drives);
+
+/// <summary>One drive of the session: <c>Kind</c> is network or client (a drive of the endpoint); <c>FromProfile</c> means only the user profile knows it;
+/// <c>Type</c> (fixed, removable, cdrom, floppy, network) is known for drives of the endpoint that Citrix reports.</summary>
+public sealed record HdxDrive(string? Letter, string Path, string Kind, bool FromProfile, string? Type = null);
 
 public sealed record ProcessListResult(string? Machine, IReadOnlyList<ProcessEntry> Processes);
 

@@ -19,6 +19,14 @@ public class HdxAdvisorTests
         Assert.All(all, c => Assert.Equal("unknown", c.State));
     }
 
+    [Fact]
+    public void Values_of_the_universal_print_driver_belong_to_printing_not_to_graphics()
+    {
+        var rows = new[] { P("UPDCompressionDefaults", "ImageCompression=BestQuality"), P("DisplayLosslessIndicator", "1") };
+        Assert.Contains(Get(rows, "printing").Policies, e => e.Name == "UPDCompressionDefaults");
+        Assert.DoesNotContain(Get(rows, "graphics").Policies, e => e.Name == "UPDCompressionDefaults");
+    }
+
     [Theory]
     [InlineData("ClientDriveRedirection", "Prohibited", "blocked")]
     [InlineData("ClientDriveRedirection", "ReadOnly", "limited")]

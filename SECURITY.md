@@ -20,7 +20,7 @@ SSS lets ordinary users log off sessions on a Citrix site through a service acco
 | **StoreFront link** | `Sss:StoreFrontUrl` must be an absolute http(s) address (checked at startup) because it becomes an `href`. |
 | **CSRF** | ASP.NET Core anti-forgery token (header `X-CSRF-TOKEN`) on every POST; cookie is `HttpOnly`, `SameSite=Strict`, `Secure` outside development. |
 | **Abuse** | Per-user rate limits: log-off 10/min, reading 120/min (configurable) → HTTP 429. |
-| **Input validation** | SID, session ids, controller names and OData field names are validated against strict patterns, in C# and again in the PowerShell worker. Only five worker operations exist (`ping`, `list`, `listall`, `logoff`, `message`); user data never becomes part of a command string. |
+| **Input validation** | SID, session ids, controller names and OData field names are validated against strict patterns, in C# and again in the PowerShell worker. The worker knows only a fixed list of operations; user data never becomes part of a command string. |
 | **Browser hardening** | Content-Security-Policy `default-src 'self'` (no inline script or style), `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, HSTS; the UI never uses `innerHTML`; API responses are `no-store`. |
 | **Error handling** | Failures return only a status code (503 backend, 500 bug); details go to the Windows event log. |
 | **Exports** | CSV cells that start with `= + - @` are neutralised against formula injection. |
@@ -28,12 +28,14 @@ SSS lets ordinary users log off sessions on a Citrix site through a service acco
 | **Test hooks** | `Auth:Mode=Dev` (fixed demo identity) and `Citrix:SnapinOverride` (runs a script from the configuration) are refused unless `ASPNETCORE_ENVIRONMENT=Development`. |
 | **Audit** | Every log-off attempt (success, failure, rejection) is written to `audit-YYYYMMDD.jsonl` with user, SID, session id and client IP. |
 | **Dependencies** | The web application has no third-party NuGet packages and no JavaScript libraries. |
+| **VDA endpoint** | Optional JEA endpoint with five fixed commands (processes, profile, policies, HDX), each limited to the SID that SSS passes in; called through the PowerShell API, so nothing a VDA sends becomes code on the SSS server. |
+| **Remote support** | Only allowed helpdesk levels, only a live session of the chosen user, audited; Windows grants the right and the user must agree. |
 
 ## Operator checklist
 
 - Publish SSS **only over HTTPS**. Use an `https://` Monitor URL (`Sss:Citrix:Monitor:BaseUrl`); SSS logs a warning at startup if it is `http://`.
 - Run the app pool as a **gMSA** and give it a **dedicated Citrix administrator entry** with the least role that allows listing and logging off sessions and reading Monitor data. *Help Desk Administrator* is a convenient start, but it can do more than SSS needs (for example machine power actions); create a custom role once you know the permissions you need. A compromised SSS process can do whatever that account can do.
-- Keep **write access** to the application folder and `sss.config.json` limited to administrators. The installer grants the app pool identity only read access, plus modify on `logs`. Whoever can edit the configuration controls which process the application starts.
+- Keep **write access** to the application folder and `sss.config.json` limited to administrators. The installer grants the app pool identity read access, plus modify on `logs` and `data`, and removes the read access of ordinary local users from configuration, `logs` and `data`. Whoever can edit the configuration controls which process the application starts.
 - Protect the **audit log**: the app pool identity must be able to append to it, so it could also delete it. Forward `logs\audit-*.jsonl` to a central log collector (SIEM) if you rely on it for accountability.
 - Restart the app pool after changing group memberships of the service account; a running process keeps its old token.
 - Keep the **helpdesk group small**: members can see every user's sessions and log them off. Helpdesk staff must log on again after being added to the group. Review the audit log for `helpdesk:*` and `helpdesk-logoff:*` entries; they contain actor, affected user and reason. Use the [roles](docs/ROLES.md) to give most staff level 1 or 2 only, keep `Sss:Helpdesk:ReasonRequired` on, and send the audit trail to a [central destination](docs/AUDIT.md) the web server cannot change.
@@ -44,7 +46,7 @@ See also the [threat model](docs/THREAT-MODEL.md).
 
 ## Known limits
 
-- Process control and profile reading (off by default, same endpoint; see the table of capabilities and remaining risk in [docs/PROCESSES.md](docs/PROCESSES.md#what-this-exposes-and-what-it-does-not)) — gives the service account a WinRM path to the VDAs. It is limited to a JEA endpoint with three commands (list and end processes, read the profile size) that touch only processes and the profile of the user whose SID is passed in, and never the Citrix session processes. See [docs/PROCESSES.md](docs/PROCESSES.md).
+- Process control, profile, policy and HDX reading (off by default) give the service account a WinRM path to the VDAs. It is limited to a JEA endpoint with five commands (only ending a process changes anything) that act on the user whose SID is passed in and never end the Citrix session processes. See [docs/PROCESSES.md](docs/PROCESSES.md#what-this-exposes-and-what-it-does-not).
 - `GET /healthz` is the only anonymous path (when opened with `install.ps1 -HealthEndpoint`); it returns only `ok`, `degraded` or `unavailable`.
 - "Log off" starts the log-off; the Broker confirms only that the operation began on the machine.
 - The audit log is a plain file. It is not tamper-proof against someone with administrator rights on the server.

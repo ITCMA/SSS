@@ -6,14 +6,15 @@
   Copies Start-SssShadow.ps1 to %LOCALAPPDATA%\SSS and registers the link type sss-shadow:// for the current Windows user (HKCU). A click on
   "Remote support" in SSS then starts  mstsc /shadow  for the session. The starter only accepts a host name and numbers (see Start-SssShadow.ps1).
 
-  -AllowedHostSuffix 'corp.local' limits it to VDAs of that domain (recommended). Several: 'corp.local,lab.corp.local'.
+  The starter only connects to VDAs of the allowed domains: -AllowedHostSuffix 'corp.local' (several: 'corp.local,lab.corp.local').
+  Without it the domain of this PC is used. -AllowAnyHost removes the restriction (not recommended).
   -Remove undoes everything.
 
 .EXAMPLE
   .\Register-SssShadow.ps1 -AllowedHostSuffix 'corp.local'
 #>
 [CmdletBinding()]
-param([string]$AllowedHostSuffix, [switch]$Remove)
+param([string]$AllowedHostSuffix, [switch]$AllowAnyHost, [switch]$Remove)
 
 $ErrorActionPreference = 'Stop'
 $target = Join-Path $env:LOCALAPPDATA 'SSS'
@@ -27,6 +28,13 @@ if ($Remove) {
     Remove-Item -Path $script -Force -ErrorAction SilentlyContinue
     Write-Host 'Removed the sss-shadow:// link type and the starter.' -ForegroundColor Green
     return
+}
+
+if ($AllowAnyHost) { $AllowedHostSuffix = '' }
+elseif (-not $AllowedHostSuffix) {
+    $AllowedHostSuffix = [string]$env:USERDNSDOMAIN
+    if (-not $AllowedHostSuffix) { throw 'This PC has no domain to limit the starter to. Give the domain of the VDAs with -AllowedHostSuffix (or -AllowAnyHost).' }
+    $AllowedHostSuffix = $AllowedHostSuffix.ToLowerInvariant()
 }
 
 $source = Join-Path $PSScriptRoot 'Start-SssShadow.ps1'
@@ -45,6 +53,6 @@ if ($AllowedHostSuffix) { Set-ItemProperty -Path $settings -Name AllowedHostSuff
 else { Remove-ItemProperty -Path $settings -Name AllowedHostSuffix -ErrorAction SilentlyContinue }
 
 Write-Host "Registered sss-shadow:// for $env:USERNAME. Starter: $script" -ForegroundColor Green
-if ($AllowedHostSuffix) { Write-Host "Only hosts in: $AllowedHostSuffix" } else { Write-Host 'No host restriction set; -AllowedHostSuffix <domain> is recommended.' -ForegroundColor Yellow }
+if ($AllowedHostSuffix) { Write-Host "Only hosts in: $AllowedHostSuffix" } else { Write-Host 'No host restriction (-AllowAnyHost): every web page can point the starter at any computer.' -ForegroundColor Yellow }
 Write-Host 'The first click asks the browser for permission to open the link; tick "always allow" if offered.'
 Write-Host 'Test without SSS:  .\Start-SssShadow.ps1 -DryRun "sss-shadow://vda01.corp.local/3?control=1"'

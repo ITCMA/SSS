@@ -97,11 +97,17 @@ public sealed partial class HelpdeskService(
         return new LogoffResult(allowed.Count + rejected.Count, sent, rejected);
     }
 
+    /// <summary>Records that a helpdesk user opened a view that names other users (once in five minutes per view).</summary>
+    public void RecordView(UserIdentity actor, string? targetSid, string action, string? ip, string? note) =>
+        AuditViewOnce(actor, targetSid is null ? actor : new UserIdentity(targetSid, directory.NameOf(targetSid)), action, ip, note);
+
     private void AuditViewOnce(UserIdentity actor, UserIdentity target, string action, string? ip, string? note)
     {
         var key = $"{actor.Sid}|{target.Sid}|{action}|{note}";
         var now = clock.GetUtcNow();
         if (_lastViewAudit.TryGetValue(key, out var last) && now - last < AuditViewEvery) return;
+        if (_lastViewAudit.Count > 2000)
+            foreach (var old in _lastViewAudit.Where(x => now - x.Value >= AuditViewEvery).Select(x => x.Key).ToList()) _lastViewAudit.TryRemove(old, out _);
         _lastViewAudit[key] = now;
         audit.Write(new AuditEntry(action, target, null, "success", ip, actor, Detail: note));
     }

@@ -108,7 +108,7 @@ public static partial class ConfigSchema
             var section = IsSection(pt) || (pt.IsArray && IsSection(pt.GetElementType()!));
             if (IsSection(pt)) node = Describe(pt, full, docs);
             else if (pt.IsArray && IsSection(pt.GetElementType()!)) node = new JsonObject { ["type"] = "array", ["items"] = Describe(pt.GetElementType()!, full, docs) };
-            else if (pt == typeof(string[])) node = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } };
+            else if (typeof(IEnumerable<string>).IsAssignableFrom(pt)) node = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } };
             else if (pt == typeof(Dictionary<string, string>)) node = new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string" } };
             else if (pt == typeof(bool)) node = new JsonObject { ["type"] = "boolean" };
             else if (pt == typeof(int)) node = new JsonObject { ["type"] = "integer" };
@@ -126,8 +126,8 @@ public static partial class ConfigSchema
                 {
                     bool b => JsonValue.Create(b),
                     int i => JsonValue.Create(i),
-                    string[] a => Array(a),
                     string s => JsonValue.Create(s),
+                    IEnumerable<string> a => Array(p.Name == "Streams" ? StreamValues : a),   // empty means both
                     _ => null,
                 };
                 if (def is not null) node.Add("default", def);

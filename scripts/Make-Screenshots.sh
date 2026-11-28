@@ -18,9 +18,9 @@ shot() { # name, query, height
 }
 shot overview "" 900
 shot expert "&shot=details" 1100
-shot overtime "&shot=charts" 1300
-shot profile "&shot=profile" 1100
-shot hdx "&shot=hdx" 1600
+shot overtime "&shot=charts" 1900
+shot profile "&shot=profile" 1900
+shot hdx "&shot=hdx" 1900
 shot parallel "&shot=parallel" 900
 shot processes "&shot=processes" 1000
 shot environment "&shot=env" 1900

@@ -37,7 +37,7 @@ SSS does **not** grant the right to shadow. Windows on the VDA decides who may, 
    .\Register-SssShadow.ps1 -AllowedHostSuffix 'corp.local'
    ```
 
-   `-AllowedHostSuffix` limits the starter to VDAs of your domain (recommended). `-Remove` undoes it. Test without SSS: `.\Start-SssShadow.ps1 -DryRun "sss-shadow://vda01.corp.local/3?control=1"` prints the command it would run.
+   `-AllowedHostSuffix` limits the starter to VDAs of that domain; without it the domain of the helpdesk PC is used (a PC without a domain needs the parameter). `-AllowAnyHost` removes the limit (not recommended). `-Remove` undoes the registration. Test without SSS: `.\Start-SssShadow.ps1 -DryRun "sss-shadow://vda01.corp.local/3?control=1"` prints the command it would run.
 
 The first click makes the browser ask whether it may open the link; tick "always allow". With Edge or Chrome you can allow it for the SSS address by policy (`AutoLaunchProtocolsFromOrigins`).
 

@@ -14,7 +14,7 @@ public interface IProcessProvider
     Task<PolicyListResult> GetPoliciesAsync(string userSid, string uid, CancellationToken ct) => throw new NotSupportedException();
 
     /// <summary>Live HDX values of the user's sessions on that machine: virtual-channel counters, redirected printers, client drives (read only).</summary>
-    Task<BrokerHdx> GetHdxAsync(string userSid, string uid, CancellationToken ct, bool idsOnly = false) => throw new NotSupportedException();
+    Task<BrokerHdx> GetHdxAsync(string userSid, string uid, CancellationToken ct, bool idsOnly = false, bool liveOnly = false) => throw new NotSupportedException();
 
     /// <summary>closed, killed, no-window, not-closed, not-owned, not-found or protected.</summary>
     Task<string> EndProcessAsync(string userSid, string uid, int processId, bool force, CancellationToken ct);

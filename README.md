@@ -12,14 +12,14 @@ SSS is a small, fast web portal for **Citrix Virtual Apps and Desktops (CVAD)**.
 </p>
 <p align="center"><em>Demo data: the overview of a user and the world map of the helpdesk. <a href="docs/GALLERY.md">More pictures</a></em></p>
 
-> **Status: beta.** Tested end to end on Citrix Virtual Apps and Desktops **2203, 2402, 2507 and 2607 (LTSR)** test sites (single Delivery Controller). Several Delivery Controllers and several web servers are implemented ([docs](docs/MULTI-SERVER.md)) but not yet verified on a real site. Try it without Citrix: the built-in demo mode needs only the .NET SDK.
+> **Status: stable (1.0).** Tested end to end on Citrix Virtual Apps and Desktops **2203, 2402, 2507 and 2607 (LTSR)** test sites (single Delivery Controller). **Preview**, implemented but not yet verified on a real site: [several Delivery Controllers and several web servers](docs/MULTI-SERVER.md), [Citrix Cloud](docs/CLOUD.md) and the detection of Citrix Profile Management. The interface is written in English and German; French, Spanish and Chinese are **machine-translated** (corrections welcome). Try it without Citrix: the built-in demo mode needs only the .NET SDK. What stays stable: [versioning and compatibility](docs/COMPATIBILITY.md).
 
 ## For your users: help themselves in one click
 
 A frozen application, a slow desktop, a session left open on another machine: today that is a ticket. With SSS the user opens one page and sees what is going on.
 
 - **All own sessions at a glance**: desktops and apps, active or disconnected, where they run, since when, from which device.
-- **Session quality with traffic lights**, split into *Your device & network* (latency, bandwidth) and *Datacenter & VDA* (logon time, server load), with a plain-language tip ("High latency: check Wi-Fi, VPN or the distance to the datacenter"). Colours always come with a symbol and a word.
+- **Session quality with traffic lights**, split into *Your device & network* (latency, bandwidth) and *Datacenter & VDA* (logon time, server load), with a plain-language tip ("High latency: check Wi-Fi, VPN or the distance to the datacenter"). Colours always come with a symbol and a word. Where the Monitor has no latency, SSS reads it **live on the VDA** (with the VDA connection set up).
 - **History** of the last hour, day, week or month: what was running, how long, how good it was.
 - **Log off** a frozen session, all disconnected ones, or everything, with a confirmation. There is deliberately no "disconnect" button.
 - **Own sessions only**, guaranteed on the server (see Security). Filter, sort, CSV export, light and dark mode, phone friendly, keyboard and screen-reader friendly, in English, Deutsch, Français, Español and 中文.
@@ -80,7 +80,7 @@ ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5080 dotnet 
 
 Open <http://localhost:5080> and add `?shot=profile` or `?shot=processes` to the address to see the expert dialogs. Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
-**Install on your Citrix site:** download the zip from the [releases](https://github.com/ITCMA/SSS/releases), start with the **[quick start](docs/QUICKSTART.md)** (what goes where, remote support needs `Register-SssShadow.ps1 -AllowedHostSuffix` on every helpdesk PC), then follow the **[set-up guide](docs/SETUP.md)**: prepare a service account, run `install.ps1`, check with `Test-SssSetup.ps1` and `Test-SssCitrix.ps1`. What the server needs is listed in the [requirements](docs/REQUIREMENTS.md).
+**Install on your Citrix site:** download the zip from the [releases](https://github.com/ITCMA/SSS/releases), start with the **[quick start](docs/QUICKSTART.md)** (what goes where, remote support needs `Register-SssShadow.ps1` on every helpdesk PC), then follow the **[set-up guide](docs/SETUP.md)**: prepare a service account, run `install.ps1`, check with `Test-SssSetup.ps1` and `Test-SssCitrix.ps1`. What the server needs is listed in the [requirements](docs/REQUIREMENTS.md).
 
 ## Security in short
 
@@ -132,7 +132,7 @@ Open <http://localhost:5080> and add `?shot=profile` or `?shot=processes` to the
 - [x] Roles (helpdesk levels, auditor, admin), optional ticket number
 - [x] Central audit trail with hash chain, destinations (UNC, Syslog/CEF, HTTP, SNMP) and Audit tab
 - [x] Delivery Controller discovery and load balancing, server list with drift check, configuration schema and check
-- [ ] Verify several controllers, several web servers and the central destinations on a real site
+- [ ] Verify the preview features (several controllers and web servers, Citrix Cloud, Profile Management) and the central audit destinations on real sites
 - [ ] Several Citrix sites in one view
 - [ ] Polite "close" of an application (needs a helper inside the user's session)
 - [ ] Stricter custom Citrix role for the service account ([how to derive it](docs/PERMISSIONS.md#narrowing-the-role-open-item-before-10))
@@ -141,7 +141,7 @@ Open <http://localhost:5080> and add `?shot=profile` or `?shot=processes` to the
 - [x] Insights: timeline "what changed", health score per user and machine, machine load, application start times, cost view
 - [x] Machine availability (7 days) from the Monitor failure log and connection path by day, without a database of our own
 - [ ] Long-term history (weeks and months) with an optional small database (SQL) in addition to the file-only setup
-- [ ] 1.0 after a public beta period
+- [x] 1.0
 
 ## License
 

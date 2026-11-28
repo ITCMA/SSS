@@ -43,7 +43,7 @@ One JSON object per line:
 | `server`, `requestId` | the SSS server and the request, to follow one click through all logs |
 | `chain` | hash chain, see integrity |
 
-Actions: `logoff:*`, `helpdesk-logoff:*`, `helpdesk-message`, `helpdesk:search`, `helpdesk:list-all`, `helpdesk:view`, `helpdesk:details`, `shadow`, `hdx-info`, `list-processes`, `end-process`, `profile-info`, `audit:view`, `audit:export`, and the alert `alert:bulk-logoff`. Looking things up is logged once per five minutes per helpdesk member and user, so the automatic refresh does not flood the trail.
+Actions: `logoff:*`, `helpdesk-logoff:*`, `helpdesk-message`, `helpdesk:search`, `helpdesk:list-all`, `helpdesk:view`, `helpdesk:details`, the overviews that name users (`helpdesk:insights`, `helpdesk:map`, `helpdesk:machine`, `helpdesk:records`, `helpdesk:user-summary`), `shadow`, `hdx-info`, `live-info` (live measurement; once per ten minutes per viewer and session), `list-processes`, `end-process`, `profile-info`, `audit:view`, `audit:export`, and the alert `alert:bulk-logoff`. Looking things up is logged once per five minutes per helpdesk member and user, so the automatic refresh does not flood the trail.
 
 ## Integrity
 
@@ -53,7 +53,7 @@ Limits: removing the *last* lines of a file is not detectable from the file alon
 
 ## Destinations
 
-Configured in `Sss:Audit:Sinks`; any number of each type. Every destination has the filters `Streams` (`audit`, `ops`), `Include` (only actions starting with one of these texts) and `OnlyProblems` (failures, rejections, alerts and operational problems only).
+Configured in `Sss:Audit:Sinks`; any number of each type. Every destination has the filters `Streams` (`audit`, `ops`), `Include` (only actions starting with one of these texts) and `OnlyProblems` (failures, rejections, alerts and operational problems only). Without `Streams` (or with an empty list) a destination receives both.
 
 ### UNC folder
 
@@ -69,7 +69,7 @@ One file per day, server and stream: `audit-YYYYMMDD-SERVER.jsonl`. The app pool
 "Syslog": [ { "Host": "siem01.corp.local", "Protocol": "Tls", "Format": "Cef" } ]
 ```
 
-`Protocol`: `Udp` (port 514), `Tcp` (514) or `Tls` (6514, server certificate checked against the host name). `Format`: `Json` (the record as is) or `Cef` (Common Event Format for ArcSight, Sentinel, QRadar, Splunk ...). `Framing`: `Newline` (default) or `OctetCount` (RFC 6587). RFC 5424 message, facility 13 (log audit) by default; severity 6 for normal events, 4 for problems, 1 for alerts. Details for CEF: `suser` = actor, `duser` = affected user, `act`, `outcome`, `src`, `dvchost`, and `cs1`..`cs5` = reason, detail, requestId, role, session (with labels).
+`Protocol`: `Udp` (port 514), `Tcp` (514) or `Tls` (6514, server certificate checked against the host name). `Format`: `Json` (the record as is) or `Cef` (Common Event Format for ArcSight, Sentinel, QRadar, Splunk ...). `Framing`: `Newline` (default) or `OctetCount` (RFC 6587). `Port`: set it only if the server listens elsewhere. RFC 5424 message with `Facility` 13 (log audit) and `AppName` `sss` by default; severity 6 for normal events, 4 for problems, 1 for alerts. Details for CEF: `suser` = actor, `duser` = affected user, `act`, `outcome`, `src`, `dvchost`, and `cs1`..`cs5` = reason, detail, requestId, role, session (with labels).
 
 ### HTTP (JSON)
 

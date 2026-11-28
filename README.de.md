@@ -12,14 +12,14 @@ SSS ist ein kleines, schnelles Web-Portal für **Citrix Virtual Apps and Desktop
 </p>
 <p align="center"><em>Demodaten: die Übersicht eines Benutzers und die Weltkarte des Helpdesks. <a href="docs/GALLERY.de.md">Mehr Bilder</a></em></p>
 
-> **Status: Beta.** Durchgängig getestet auf Testfarmen mit Citrix Virtual Apps and Desktops **2203, 2402, 2507 und 2607 (LTSR)** (jeweils ein Delivery Controller). Mehrere Delivery Controller und mehrere Webserver sind umgesetzt ([Doku](docs/MULTI-SERVER.de.md)), aber noch nicht in einer echten Umgebung geprüft. Ausprobieren geht ohne Citrix: Der eingebaute Demo-Modus braucht nur das .NET SDK.
+> **Status: stabil (1.0).** Durchgängig getestet auf Testfarmen mit Citrix Virtual Apps and Desktops **2203, 2402, 2507 und 2607 (LTSR)** (jeweils ein Delivery Controller). **Preview**, umgesetzt, aber noch nicht in einer echten Umgebung geprüft: [mehrere Delivery Controller und mehrere Webserver](docs/MULTI-SERVER.de.md), [Citrix Cloud](docs/CLOUD.de.md) und die Erkennung von Citrix Profile Management. Die Oberfläche ist auf Englisch und Deutsch verfasst; Französisch, Spanisch und Chinesisch sind **maschinell übersetzt** (Korrekturen willkommen). Ausprobieren geht ohne Citrix: Der eingebaute Demo-Modus braucht nur das .NET SDK. Was stabil bleibt: [Versionierung und Kompatibilität](docs/COMPATIBILITY.de.md).
 
 ## Für deine Benutzer: sich selbst helfen, mit einem Klick
 
 Eine hängende Anwendung, ein zäher Desktop, eine Sitzung, die auf einem anderen Rechner offen blieb: Heute ist das ein Ticket. Mit SSS öffnet der Benutzer eine Seite und sieht, was los ist.
 
 - **Alle eigenen Sitzungen auf einen Blick**: Desktops und Apps, aktiv oder getrennt, wo sie laufen, seit wann, von welchem Gerät.
-- **Sitzungsqualität mit Ampeln**, getrennt nach *Ihr Gerät & Netzwerk* (Latenz, Bandbreite) und *Rechenzentrum & VDA* (Anmeldezeit, Serverlast), mit einem Tipp in einfacher Sprache („Hohe Latenz: WLAN, VPN oder Entfernung zum Rechenzentrum prüfen“). Farben haben immer ein Symbol und ein Wort dabei.
+- **Sitzungsqualität mit Ampeln**, getrennt nach *Ihr Gerät & Netzwerk* (Latenz, Bandbreite) und *Rechenzentrum & VDA* (Anmeldezeit, Serverlast), mit einem Tipp in einfacher Sprache („Hohe Latenz: WLAN, VPN oder Entfernung zum Rechenzentrum prüfen“). Farben haben immer ein Symbol und ein Wort dabei. Fehlt dem Monitor die Latenz, liest SSS sie **live auf dem VDA** (mit eingerichtetem VDA-Zugriff).
 - **Verlauf** der letzten Stunde, des Tages, der Woche oder des Monats: was lief, wie lange, wie gut.
 - **Abmelden** einer hängenden Sitzung, aller getrennten oder aller, jeweils mit Bestätigung. Einen „Trennen“-Knopf gibt es bewusst nicht.
 - **Nur eigene Sitzungen**, auf dem Server abgesichert (siehe Sicherheit). Filter, Sortierung, CSV-Export, heller und dunkler Modus, handytauglich, per Tastatur und Screenreader bedienbar, auf Deutsch, English, Français, Español und 中文.
@@ -132,7 +132,7 @@ ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5080 dotnet 
 - [x] Rollen (Helpdesk-Stufen, Auditor, Admin), optionale Ticketnummer
 - [x] Zentrales Audit-Protokoll mit Hash-Kette, Ziele (UNC, Syslog/CEF, HTTP, SNMP) und Audit-Reiter
 - [x] Controller-Erkennung und Lastverteilung, Serverliste mit Abweichungsprüfung, Konfigurations-Schema und -Prüfung
-- [ ] Mehrere Controller, mehrere Webserver und die zentralen Ziele in einer echten Umgebung prüfen
+- [ ] Die Preview-Funktionen (mehrere Controller und Webserver, Citrix Cloud, Profile Management) und die zentralen Audit-Ziele in echten Umgebungen prüfen
 - [ ] Mehrere Citrix-Sites in einer Ansicht
 - [ ] Freundliches „Schließen“ einer Anwendung (braucht einen Helfer in der Sitzung des Benutzers)
 - [ ] Engere eigene Citrix-Rolle für das Dienstkonto ([so leitest du sie her](docs/PERMISSIONS.de.md#die-rolle-enger-fassen-offen-vor-10))
@@ -141,7 +141,7 @@ ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5080 dotnet 
 - [x] Insights: Zeitleiste „Was hat sich geändert“, Gesundheitswert je Benutzer und Maschine, Auslastung der Maschinen, Anwendungsstartzeiten, Kostenansicht
 - [x] Verfügbarkeit der Maschinen (7 Tage) aus dem Ausfallprotokoll des Monitors und Verbindungsweg je Tag, ohne eigene Datenbank
 - [ ] Langzeitverlauf (Wochen und Monate) mit einer optionalen kleinen Datenbank (SQL) zusätzlich zur Variante nur mit Dateien
-- [ ] 1.0 nach einer öffentlichen Beta-Phase
+- [x] 1.0
 
 ## Lizenz
 

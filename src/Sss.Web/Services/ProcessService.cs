@@ -52,7 +52,7 @@ public sealed partial class ProcessService(IProcessProvider provider, SessionSer
         if (one is not null && one.Counters.Count == 0 && note is null) note = "nocounters";
         var channels = HdxAdvisor.Channels(policies.Entries.Where(e => sessionId is null || e.SessionId == sessionId));
         audit.Write(new AuditEntry("hdx-info", target, uid, "success", ip, actor, reason));
-        return new HdxView(policies.Machine ?? live?.Machine, sessionId, channels, one, note, HdxAdvisor.Hints(channels, one));
+        return new HdxView(policies.Machine ?? live?.Machine, sessionId, channels, one, note, HdxAdvisor.Hints(channels, one), HdxDrives.Parse(one?.Drives ?? []));
     }
 
     /// <summary>Whether the caller's helpdesk level may use the shadow button (Sss:Shadow:AllowLevel1/2/3).</summary>
@@ -93,10 +93,7 @@ public sealed partial class ProcessService(IProcessProvider provider, SessionSer
             return new ShadowResult(null, null, null, "unavailable");
         }
         var host = found.Machine;
-        HdxLive? pick = found.Sessions.Count == 1 ? found.Sessions[0]
-            : found.Sessions.Where(s => s.Started is not null).OrderBy(s => Math.Abs((s.Started!.Value - live.StartTime).TotalSeconds)).FirstOrDefault();
-        // several sessions and no start time to tell them apart: refuse instead of shadowing the wrong one
-        if (found.Sessions.Count > 1 && found.Sessions.Count(s => s.Started is null) > 0) pick = null;
+        var pick = PickSession(found, live.StartTime);
         if (pick is null || host is null || !HostRegex().IsMatch(host))
         {
             audit.Write(new AuditEntry("shadow", target, uid, "failed", ip, actor, reason, found.Sessions.Count == 0 ? "no session found on the VDA" : "session not unique"));
@@ -106,6 +103,13 @@ public sealed partial class ProcessService(IProcessProvider provider, SessionSer
         audit.Write(new AuditEntry("shadow", target, uid, "success", ip, actor, reason, $"{host} session {pick.SessionId}{(options.Shadow.Control ? " control" : " view")}"));
         return new ShadowResult(url, host, pick.SessionId, null);
     }
+
+    /// <summary>The session of the VDA that belongs to a Broker session: the only one, or the one whose first process started closest to it.
+    /// Null when there are several and one of them has no start time: better none than the wrong one.</summary>
+    public static HdxLive? PickSession(BrokerHdx found, DateTimeOffset brokerStart) =>
+        found.Sessions.Count == 1 ? found.Sessions[0]
+        : found.Sessions.Any(s => s.Started is null) ? null
+        : found.Sessions.OrderBy(s => Math.Abs((s.Started!.Value - brokerStart).TotalSeconds)).FirstOrDefault();
 
     public async Task<ProcessListResult?> ListAsync(UserIdentity target, string uid, UserIdentity? actor, string? reason, string? ip, CancellationToken ct)
     {

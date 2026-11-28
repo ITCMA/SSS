@@ -22,6 +22,8 @@ Browser → IIS (Windows-Authentifizierung) → SSS
 
 Dieselben Daten wie im Director (`/Citrix/Monitor/OData/v4/Data/`), gelesen mit dem Dienstkonto.
 
+Netzwerkwerte einer laufenden Sitzung stammen aus `SessionMetrics` des Monitors; tragen diese keine verwertbare Latenz oder Bandbreite, nimmt SSS sie aus dem aktuellen Eintrag der Sitzung in `SessionMetricsLatest`. Der Wert 0 gilt als nicht gemessen. Ist beides leer, erfasst die Citrix-Umgebung den Wert nicht: Die Ampel bleibt *unbekannt*, und die Kurve sagt das.
+
 | Bedarf | Abfrage |
 |---|---|
 | numerische Benutzer-ID | `Users?$filter=Sid eq '<sid>'` (30 Minuten gemerkt) |
@@ -63,13 +65,26 @@ Der Monitor weiß nicht, welche Art Profil ein Benutzer hat und wie groß es ist
 | Erkannt | Woran |
 |---|---|
 | Microsoft FSLogix | ein Sitzungseintrag unter `HKLM\SOFTWARE\FSLogix\Profiles\Sessions\<SID>` oder das eingehängte Container-Volume mit der Bezeichnung `Profile-<Benutzer>`, dessen belegter und gesamter Platz als Containergröße erscheint |
-| Citrix Profile Management (UPM) | der Dienst `ctxProfile` läuft; der Benutzerspeicher aus der Richtlinie `PathToUserStore` |
+| Citrix Profile Management (UPM), **Preview**: noch nicht an einer echten Installation geprüft | der Dienst `ctxProfile` läuft; der Benutzerspeicher aus der Richtlinie `PathToUserStore` |
 | Servergespeichertes Profil (Windows) | `Win32_UserProfile` meldet ein konfiguriertes Roaming; der Roaming-Pfad |
 | Lokales Profil | nichts davon; temporäre und verbindliche Profile werden gekennzeichnet |
 
 Neben Typ und Größe liest SSS, nur lesend: den Ordnerbaum (vier Ebenen, die 80 größten Ordner), die 10 größten Dateien, die **umgeleiteten** Ordner (User Shell Folders des angemeldeten Benutzers), die **FSLogix**-Einstellungen (`Profiles` und `ODFC`, lokal und per Richtlinie), die Ausschlüsse aus der `redirections.xml`, wenn die Freigabe lesbar ist, die Richtlinienwerte des **Citrix Profile Managements** samt Ausschlusslisten und die Zahl der lokalen Profile auf dem Rechner. Ein Regelwerk macht daraus Befunde (volles oder aufgeblähtes Container, temporäres Profil, großes oder nicht umgeleitetes servergespeichertes Profil, Outlook-/Teams-/Browser-/OneDrive-/Temp-Caches, nicht umgeleitete persönliche Daten, fehlende Ausschlüsse, abgeschaltetes Profil-Streaming, viele übrig gebliebene lokale Profile). Befunde sind Hinweise, keine Beweise.
 
 Die Größe des Profilordners wird mit Zeitlimit gezählt (`Processes:ProfileScanSeconds`, Standard 20 s; das Ergebnis sagt dann „Teilergebnis“), Reparse-Punkte werden nicht verfolgt, die größten Ordner werden aufgelistet. Alles geschieht nur lesend. Welche Technik erkannt wird, ist eine Näherung anhand der üblichen Merkmale; eine ungewöhnliche Einrichtung kann bei einem Container-Profil „Lokales Profil“ anzeigen.
+
+## Live-Messung auf dem VDA
+
+Der Monitor speichert nicht für jede Sitzung Netzwerkwerte, und manche Umgebungen speichern sie nur zeitweise. Ist der VDA-Zugriff eingerichtet ([Prozesse](PROCESSES.de.md)), liest SSS deshalb **Latenz, genutzte Bandbreite und Leitungsgeschwindigkeit einer aktiven Sitzung live auf ihrem VDA** (Zähler des Satzes *ICA Session*):
+
+- in der **Sitzungsliste** für bis zu sechs laufende Sitzungen ohne Latenz im Monitor, höchstens einmal pro Minute;
+- in der **Expertenansicht** in der Diagnose und als Kurven unter *Zeitverlauf*, alle `LiveSeconds` (15) Sekunden, solange einer dieser beiden Reiter offen ist; nach 15 Minuten pausiert die Messung, bis man sie fortsetzt.
+
+Jeder solche Wert ist mit *live* gekennzeichnet. Ein Wert des Monitors wird nie ersetzt; nur eine fehlende Latenz wird ergänzt und mit denselben Grenzen bewertet. Leitungsgeschwindigkeit und genutzte Bandbreite werden angezeigt, aber nicht bewertet, weil sie nicht die „verfügbare Bandbreite“ der Ampel sind. Die Kurven gibt es nur in der offenen Seite: SSS speichert keine Messwerte, also gibt es keinen Rückblick.
+
+**Last:** Jede Messung ist ein Aufruf des VDA über einen Citrix-Worker. Dieselbe Sitzung wird je Intervall höchstens einmal für alle Betrachter gelesen, höchstens `Workers - 1` (mindestens eine) Messungen laufen gleichzeitig, damit für Listen und Abmeldungen ein Worker frei bleibt, und ein VDA, der nicht antwortet, wird erst nach einer Minute wieder gefragt. Nutzen viele gleichzeitig die Expertenansicht, `Sss:Citrix:Workers` erhöhen. Abschalten lässt sich die Messung mit `Sss:Citrix:Processes:LiveMetrics = false`. Die erste Messung eines Betrachters wird protokolliert (`live-info`), weitere innerhalb von zehn Minuten nicht.
+
+Für die Kurzform der Abfrage das aktuelle `Install-SssJea.ps1` auf den VDAs ausführen; ein früher eingerichteter Endpunkt antwortet mit der vollen, langsameren Form.
 
 ## Ampeln
 

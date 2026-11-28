@@ -146,17 +146,26 @@ function Get-OwnedSession([string]$sid, [string]$uid) {
     return $machine
 }
 
-function Use-Jea([string]$machine, [string[]]$Commands, [scriptblock]$Action) {
+# Runs one command of the endpoint through the PowerShell API. Nothing a VDA sends is turned into code on this server
+# (implicit remoting with Import-PSSession would generate local functions from what the remote side describes); the answer is data only.
+function Use-Jea([string]$machine, [string]$command, [hashtable]$arguments) {
     $s = New-PSSession -ComputerName $machine -ConfigurationName $JeaConfiguration -ErrorAction Stop
     try {
-        Import-PSSession -Session $s -CommandName $Commands -AllowClobber -DisableNameChecking -ErrorAction Stop | Out-Null
-        return (& $Action)
+        $ps = [System.Management.Automation.PowerShell]::Create()
+        try {
+            $ps.Runspace = $s.Runspace
+            [void]$ps.AddCommand($command)
+            foreach ($name in @($arguments.Keys)) { [void]$ps.AddParameter($name, $arguments[$name]) }
+            $answer = @($ps.Invoke())
+            if ($answer.Count -eq 0 -and $ps.Streams.Error.Count -gt 0) { throw $ps.Streams.Error[0].Exception }
+            return ,$answer
+        } finally { $ps.Dispose() }
     } finally { Remove-PSSession $s -ErrorAction SilentlyContinue }
 }
 
 function Get-SessionProcesses([string]$sid, [string]$uid) {
     $machine = Get-OwnedSession $sid $uid
-    $list = Use-Jea $machine @('Get-SssProcess') { @(Get-SssProcess -UserSid $sid) }
+    $list = Use-Jea $machine 'Get-SssProcess' @{ UserSid = $sid }
     $rows = @($list | Where-Object { $_ } | ForEach-Object {
         @{ id = [int]$_.Id; name = [string]$_.Name; sessionId = [int]$_.SessionId; started = [string]$_.Started; memoryMb = [int]$_.MemoryMb; window = [string]$_.Window; path = [string]$_.Path; isApp = [bool]$_.IsApp; description = [string]$_.Description }
     })
@@ -165,14 +174,21 @@ function Get-SessionProcesses([string]$sid, [string]$uid) {
 
 function Get-SessionPolicies([string]$sid, [string]$uid) {
     $machine = Get-OwnedSession $sid $uid
-    $list = Use-Jea $machine @('Get-SssPolicy') { @(Get-SssPolicy -UserSid $sid) }
+    $list = Use-Jea $machine 'Get-SssPolicy' @{ UserSid = $sid }
     $rows = @($list | Where-Object { $_ } | ForEach-Object { @{ sessionId = [int]$_.SessionId; path = [string]$_.Path; name = [string]$_.Name; value = [string]$_.Value } })
     return @{ machine = $machine; policies = $rows }
 }
 
-function Get-SessionHdx([string]$sid, [string]$uid, [bool]$idsOnly = $false) {
+function Get-SessionHdx([string]$sid, [string]$uid, [bool]$idsOnly = $false, [bool]$liveOnly = $false) {
     $machine = Get-OwnedSession $sid $uid
-    $list = Use-Jea $machine @('Get-SssHdx') { @(Get-SssHdx -UserSid $sid -IdsOnly:$idsOnly) }
+    $arguments = @{ UserSid = $sid; IdsOnly = $idsOnly }
+    $list = $null
+    if ($liveOnly) {
+        # the short form for the repeated measurement; an endpoint set up before it exists answers the full form below
+        try { $list = Use-Jea $machine 'Get-SssHdx' @{ UserSid = $sid; LiveOnly = $true } }
+        catch { if ($_.Exception.Message -notmatch 'LiveOnly') { throw } }
+    }
+    if ($null -eq $list) { $list = Use-Jea $machine 'Get-SssHdx' $arguments }
     $rows = @($list | Where-Object { $_ } | ForEach-Object {
         @{ sessionId = [int]$_.SessionId; started = [string]$_.Started; instance = [string]$_.Instance
            counters = @($_.Counters | Where-Object { $_ } | ForEach-Object { @{ name = [string]$_.Name; value = [double]$_.Value } })
@@ -186,7 +202,7 @@ function Get-SessionHdx([string]$sid, [string]$uid, [bool]$idsOnly = $false) {
 
 function Get-SessionProfile([string]$sid, [string]$uid, [int]$scanSeconds) {
     $machine = Get-OwnedSession $sid $uid
-    $p = Use-Jea $machine @('Get-SssProfile') { Get-SssProfile -UserSid $sid -ScanSeconds $scanSeconds }
+    $p = (Use-Jea $machine 'Get-SssProfile' @{ UserSid = $sid; ScanSeconds = $scanSeconds })[0]
     $tree = @(@($p.Tree) | Where-Object { $_ } | ForEach-Object { @{ path = [string]$_.Path; mb = [int]$_.Mb } })
     $files = @(@($p.Files) | Where-Object { $_ } | ForEach-Object { @{ path = [string]$_.Path; mb = [int]$_.Mb } })
     $redirected = @(@($p.Redirected) | Where-Object { $_ } | ForEach-Object { @{ name = [string]$_.Name; target = [string]$_.Target } })
@@ -200,9 +216,7 @@ function Get-SessionProfile([string]$sid, [string]$uid, [int]$scanSeconds) {
 
 function Stop-SessionProcess([string]$sid, [string]$uid, [int]$procId, [bool]$force) {
     $machine = Get-OwnedSession $sid $uid
-    $result = Use-Jea $machine @('Stop-SssProcess') {
-        if ($force) { Stop-SssProcess -UserSid $sid -ProcessId $procId -Force } else { Stop-SssProcess -UserSid $sid -ProcessId $procId }
-    }
+    $result = Use-Jea $machine 'Stop-SssProcess' @{ UserSid = $sid; ProcessId = $procId; Force = $force }
     return [string]@($result)[0]
 }
 
@@ -283,7 +297,7 @@ while ($true) {
             'hdx' {
                 $sid = [string]$req.sid
                 if ($sid -notmatch $SidPattern) { throw 'Invalid SID.' }
-                $res = Get-SessionHdx $sid ([string]$req.uid) ([bool]$req.idsOnly)
+                $res = Get-SessionHdx $sid ([string]$req.uid) ([bool]$req.idsOnly) ([bool]$req.liveOnly)
                 Send @{ id = $id; ok = $true; machine = $res.machine; sessions = @($res.sessions) }
             }
             'profile' {

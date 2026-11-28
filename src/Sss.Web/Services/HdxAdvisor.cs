@@ -16,7 +16,7 @@ public static class HdxAdvisor
     [
         ("drive", new(@"drive(?!r(?!edir))|cdm|clientdisk", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
         ("clipboard", new(@"clipboard", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
-        ("printing", new(@"print", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
+        ("printing", new(@"print|^UPD", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
         ("audio", new(@"audio|sound|microphone|\bmic", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
         ("usb", new(@"usb", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
         ("graphics", new(@"visualquality|framespersecond|framerate|fps|colordepth|compression|thinwire|h26[45]|hdx3d|graphics|image|lossless|monitors|displaymemory|video", RegexOptions.IgnoreCase | RegexOptions.Compiled)),
@@ -44,7 +44,9 @@ public static class HdxAdvisor
         var result = new List<HdxChannel>();
         foreach (var (id, match) in Groups)
         {
-            var rows = all.Where(e => match.IsMatch(e.Name) || (id != "drive" && id != "network" && id != "graphics" && match.IsMatch(e.Path))).ToList();
+            // "UPD..." values configure the Universal Print Driver: their "compression" is about print jobs, not about the display
+            var rows = all.Where(e => (match.IsMatch(e.Name) || (id != "drive" && id != "network" && id != "graphics" && match.IsMatch(e.Path)))
+                && !(id == "graphics" && e.Name.StartsWith("UPD", StringComparison.OrdinalIgnoreCase))).ToList();
             var (state, mode, off) = Rate(id, rows);
             result.Add(new HdxChannel(id, state, mode, rows, off));
         }

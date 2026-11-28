@@ -2,6 +2,8 @@
 
 [English](CONTROLLERS.md)
 
+> **Preview** für Umgebungen mit mehreren Delivery Controllern: umgesetzt und mit Unit-Tests geprüft, noch nicht in einer echten Umgebung.
+
 SSS kann mit einer festen Liste von Delivery Controllern arbeiten, sie selbst finden oder mit einer virtuellen Adresse davor sprechen. Alle drei Wege sind möglich und lassen sich kombinieren. Eine *Site* hat mehrere Controller mit einer gemeinsamen Datenbank, jeder Controller antwortet also mit denselben Daten; die Anfragen zu verteilen ist deshalb unkritisch.
 
 | Möglichkeit | Passt, wenn | Konfiguration |

@@ -22,6 +22,8 @@ Browser → IIS (Windows authentication) → SSS
 
 The same data Director shows (`/Citrix/Monitor/OData/v4/Data/`), read with the service account.
 
+Network values of a running session come from the Monitor's `SessionMetrics`; where those carry no usable latency or bandwidth, SSS takes them from the session's current record in `SessionMetricsLatest`. A value of 0 counts as not measured. If both are empty, the Citrix site does not collect the value: the quality light stays *unknown* and the curve says so.
+
 | Need | Query |
 |---|---|
 | numeric user id | `Users?$filter=Sid eq '<sid>'` (cached 30 min) |
@@ -63,13 +65,26 @@ Monitor does not know what kind of profile a user has or how large it is. SSS th
 | Detected | How |
 |---|---|
 | Microsoft FSLogix | a session entry under `HKLM\SOFTWARE\FSLogix\Profiles\Sessions\<SID>` or the mounted container volume labelled `Profile-<user>`, whose used and total space is shown as the container size |
-| Citrix Profile Management (UPM) | the service `ctxProfile` is running; the user store from the `PathToUserStore` policy |
+| Citrix Profile Management (UPM), **preview**: not yet verified on a real installation | the service `ctxProfile` is running; the user store from the `PathToUserStore` policy |
 | Roaming profile (Windows) | `Win32_UserProfile` says roaming is configured; the roaming path |
 | Local profile | none of the above; temporary and mandatory profiles are flagged |
 
 Besides type and size SSS reads, read only: the folder tree (four levels, the 80 largest folders), the 10 largest files, the folders that are **redirected** (User Shell Folders of the logged-on user), the **FSLogix** settings (`Profiles` and `ODFC`, local and policy), the exclusions from `redirections.xml` if the share is readable, the **Citrix Profile Management** policy values including exclusion lists, and the number of local profiles on the machine. A rule set turns this into findings (full or bloated container, temporary profile, roaming profile that is large or not redirected, Outlook/Teams/browser/OneDrive/Temp caches, unredirected personal data, missing exclusions, profile streaming off, many leftover local profiles). Findings are advice, not proof.
 
 The size of the profile folder is counted with a time limit (`Processes:ProfileScanSeconds`, default 20 s; the result then says "partial"), reparse points are not followed, and the largest folders are listed. All of this is read only. Which technology is detected is a best effort based on the usual markers; a site with an unusual setup may show "Local profile" for a container profile.
+
+## Live measurement on the VDA
+
+The Monitor does not store network values for every session, and some sites store them only for a while. Where the VDA connection is set up ([Processes](PROCESSES.md)), SSS therefore reads **latency, bandwidth in use and line speed of an active session live on its VDA** (counters of the set *ICA Session*):
+
+- in the **session list**, for up to six running sessions without a latency in the Monitor, at most once a minute;
+- in the **expert view**, in the diagnosis and as curves under *Over time*, every `LiveSeconds` (15) while one of these two tabs is open; after 15 minutes it pauses until you continue.
+
+Every such value is marked *live*. A value of the Monitor is never replaced; only a missing latency is filled in and rated with the same limits. Line speed and bandwidth in use are shown but not rated, because they are not the "available bandwidth" the traffic light uses. The curves live in the open page only: SSS stores no measurements, so there is no look back.
+
+**Load:** each measurement is one call to the VDA through one Citrix worker. The same session is read at most once per interval for all viewers, at most `Workers - 1` (at least one) reads run at the same time, so lists and log-offs keep a free worker, and a VDA that does not answer is asked again after a minute. With many people using the expert view at once, raise `Sss:Citrix:Workers`. Switch the measurement off with `Sss:Citrix:Processes:LiveMetrics = false`. The first reading of a viewer is audited (`live-info`), further ones within ten minutes are not.
+
+Run the current `Install-SssJea.ps1` on the VDAs for the short form of the read; an endpoint set up before answers with the full, slower form.
 
 ## Traffic lights
 

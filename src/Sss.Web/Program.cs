@@ -149,6 +149,7 @@ builder.Services.AddSingleton(sp => new InsightsService(options, sp.GetService<I
 builder.Services.AddSingleton<SessionService>();
 builder.Services.AddSingleton<DetailsService>();
 builder.Services.AddSingleton<ProcessService>();
+builder.Services.AddSingleton<LiveMetricsService>();
 builder.Services.AddSingleton<StatusService>(sp => new StatusService(
     options, sp.GetRequiredService<HelpdeskAccess>(), sp.GetRequiredService<TimeProvider>(),
     sp.GetService<IBrokerClient>(), sp.GetService<IMonitorClient>(), unknownConfigKeys,
@@ -354,7 +355,7 @@ api.MapGet("/csrf", (HttpContext http, IAntiforgery af) =>
     Results.Ok(new { token = af.GetAndStoreTokens(http).RequestToken }));
 
 // Who am I, plus the few settings the UI needs.
-api.MapGet("/me", (HttpContext http, HelpdeskAccess helpdesk, ProcessService processes) =>
+api.MapGet("/me", (HttpContext http, HelpdeskAccess helpdesk, ProcessService processes, LiveMetricsService live) =>
 {
     var user = ResolveUser(http, options);
     return user is null
@@ -384,6 +385,7 @@ api.MapGet("/me", (HttpContext http, HelpdeskAccess helpdesk, ProcessService pro
             quality = options.Quality,
             processes = processes.Available(helpdesk.IsHelpdesk(http)),
             profile = processes.ProfileAvailable(helpdesk.IsHelpdesk(http)),
+            liveSeconds = live.Available(helpdesk.IsHelpdesk(http)) ? live.IntervalSeconds : 0,
             deepProcesses = processes.Available(true) && helpdesk.Has(http, Cap.Deep),
         });
 });
@@ -443,8 +445,18 @@ api.MapGet("/sessions/{uid}/hdx", async (HttpContext http, string uid, ProcessSe
     if (!svc.Available(false)) return Results.NotFound();
     if (!uidPattern.IsMatch(uid)) return Results.BadRequest("Invalid session id.");
     if (await svc.HdxAsync(user, uid, null, null, RemoteIp(http), ct) is not { } v) return Results.NotFound();
-    // the raw policy names stay with the helpdesk; a user gets the rated groups and the live values
-    return Results.Ok(v with { Channels = v.Channels.Select(c => c with { Policies = [] }).ToList() });
+    // the raw policy names and the technical notes of the VDA stay with the helpdesk; a user gets the rated groups and the live values
+    return Results.Ok(v with { Channels = v.Channels.Select(c => c with { Policies = [] }).ToList(), Live = v.Live is { } l ? l with { Instance = null, Notes = [], Drives = [] } : null });
+}).RequireRateLimiting("read");
+
+// Live latency and bandwidth of an own active session, read on its VDA (cached, so asking often costs nothing extra).
+api.MapGet("/sessions/{uid}/live", async (HttpContext http, string uid, LiveMetricsService svc, CancellationToken ct) =>
+{
+    var user = ResolveUser(http, options);
+    if (user is null) return Results.Unauthorized();
+    if (!svc.Available(false)) return Results.NotFound();
+    if (!uidPattern.IsMatch(uid)) return Results.BadRequest("Invalid session id.");
+    return await svc.ReadAsync(user, uid, null, null, RemoteIp(http), ct) is { } r ? Results.Ok(r) : Results.NotFound();
 }).RequireRateLimiting("read");
 
 api.MapPost("/sessions/{uid}/processes/{pid:int}/end", async (HttpContext http, string uid, int pid, EndProcessRequest? body, ProcessService svc, CancellationToken ct) =>
@@ -589,6 +601,17 @@ hd.MapGet("/sessions/{uid}/hdx", async (HttpContext http, string uid, string? si
     if (options.Helpdesk.ReasonRequired && why is null) return Results.BadRequest("A reason is required.");
     return await svc.HdxAsync(new UserIdentity(sid, directory.NameOf(sid)), uid, actor, why, RemoteIp(http), ct) is { } v ? Results.Ok(v) : Results.NotFound();
 }).RequireCap(Cap.Deep);
+hd.MapGet("/sessions/{uid}/live", async (HttpContext http, string uid, string? sid, string? reason, LiveMetricsService svc, IUserDirectory directory, CancellationToken ct) =>
+{
+    var actor = ResolveUser(http, options);
+    if (actor is null) return Results.Unauthorized();
+    if (!svc.Available(true)) return Results.NotFound();
+    if (sid is null || !HelpdeskService.SidRegex().IsMatch(sid) || sid.Length > 184) return Results.BadRequest("Invalid user.");
+    if (!uidPattern.IsMatch(uid)) return Results.BadRequest("Invalid session id.");
+    var why = HelpdeskService.NormalizeReason(reason);
+    if (options.Helpdesk.ReasonRequired && why is null) return Results.BadRequest("A reason is required.");
+    return await svc.ReadAsync(new UserIdentity(sid, directory.NameOf(sid)), uid, actor, why, RemoteIp(http), ct) is { } r ? Results.Ok(r) : Results.NotFound();
+}).RequireCap(Cap.Deep);
 hd.MapPost("/sessions/{uid}/processes/{pid:int}/end", async (HttpContext http, string uid, int pid, HelpdeskEndProcessRequest body, ProcessService svc, IUserDirectory directory, CancellationToken ct) =>
 {
     var actor = ResolveUser(http, options);
@@ -620,10 +643,16 @@ hd.MapPost("/message", async (HttpContext http, HelpdeskMessageRequest body, Hel
 hd.MapGet("/config", (IConfigurationRoot root) => Results.Ok(EffectiveConfig.Build(options, root))).RequireCap(Cap.Admin);
 // Environment tab: Workspace app versions and locations of all live sessions (counts only).
 // Insights: what is conspicuous right now, the logon time of each delivery group and a short history of one user (counts and times only).
-hd.MapGet("/insights", async (InsightsService svc, CancellationToken ct) => Results.Ok(await svc.GetAsync(ct))).RequireCap(Cap.View);
-hd.MapGet("/insights/map", async (InsightsService svc, CancellationToken ct) => Results.Ok(await svc.MapAsync(ct))).RequireCap(Cap.View);
-hd.MapGet("/insights/more", async (HttpContext http, InsightsService svc, AuditReader reader, HelpdeskAccess access, CancellationToken ct) =>
+// These views name users, so opening them is recorded like the other helpdesk views.
+void Viewed(HttpContext http, HelpdeskService svc, string view, string? note = null, string? targetSid = null)
 {
+    if (ResolveUser(http, options) is { } actor) svc.RecordView(actor, targetSid, "helpdesk:" + view, RemoteIp(http), note);
+}
+hd.MapGet("/insights", async (HttpContext http, InsightsService svc, HelpdeskService desk, CancellationToken ct) => { Viewed(http, desk, "insights"); return Results.Ok(await svc.GetAsync(ct)); }).RequireCap(Cap.View);
+hd.MapGet("/insights/map", async (HttpContext http, InsightsService svc, HelpdeskService desk, CancellationToken ct) => { Viewed(http, desk, "map"); return Results.Ok(await svc.MapAsync(ct)); }).RequireCap(Cap.View);
+hd.MapGet("/insights/more", async (HttpContext http, InsightsService svc, HelpdeskService desk, AuditReader reader, HelpdeskAccess access, CancellationToken ct) =>
+{
+    Viewed(http, desk, "insights");
     var more = await svc.MoreAsync(ct);
     if (!access.Has(http, Cap.Audit)) return Results.Ok(more);
     // administrative actions of the last 7 days (only for the auditor: the audit trail names people)
@@ -633,16 +662,24 @@ hd.MapGet("/insights/more", async (HttpContext http, InsightsService svc, AuditR
         .Select(e => new TimelineEvent(e.Time, e.Action.Contains("logoff", StringComparison.OrdinalIgnoreCase) ? "logoff" : e.Action, e.User ?? "", e.Reason, e.Actor)).Take(100);
     return Results.Ok(more with { Timeline = more.Timeline.Concat(audit).OrderByDescending(e => e.At).Take(150).ToList() });
 }).RequireCap(Cap.View);
-hd.MapGet("/insights/machine", async (string? name, InsightsService svc, CancellationToken ct) =>
-    name is null || name.Length is 0 or > 120 || !name.All(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_') ? Results.BadRequest("Invalid machine.")
-        : await svc.MachineAsync(name, ct) is { } m ? Results.Ok(m) : Results.NotFound()).RequireCap(Cap.View);
-hd.MapGet("/insights/records", async (string? kind, int? hours, InsightsService svc, CancellationToken ct) =>
-    kind is not ("faults" or "failures") || !InsightsService.Periods.Contains(hours ?? 24) ? Results.BadRequest("Unknown kind or period.") : Results.Ok(await svc.RecordsAsync(kind, hours ?? 24, ct))).RequireCap(Cap.View);
+hd.MapGet("/insights/machine", async (HttpContext http, string? name, InsightsService svc, HelpdeskService desk, CancellationToken ct) =>
+{
+    if (name is null || name.Length is 0 or > 120 || !name.All(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_')) return Results.BadRequest("Invalid machine.");
+    Viewed(http, desk, "machine", name);
+    return await svc.MachineAsync(name, ct) is { } m ? Results.Ok(m) : Results.NotFound();
+}).RequireCap(Cap.View);
+hd.MapGet("/insights/records", async (HttpContext http, string? kind, int? hours, InsightsService svc, HelpdeskService desk, CancellationToken ct) =>
+{
+    if (kind is not ("faults" or "failures") || !InsightsService.Periods.Contains(hours ?? 24)) return Results.BadRequest("Unknown kind or period.");
+    Viewed(http, desk, "records", kind);
+    return Results.Ok(await svc.RecordsAsync(kind, hours ?? 24, ct));
+}).RequireCap(Cap.View);
 hd.MapGet("/insights/group", async (string? name, InsightsService svc, CancellationToken ct) =>
     name is null || name.Length is 0 or > 80 ? Results.BadRequest("Invalid group.") : await svc.GroupAsync(name, ct) is { } g ? Results.Ok(g) : Results.NotFound()).RequireCap(Cap.View);
-hd.MapGet("/users/summary", async (string? sid, int? days, InsightsService svc, CancellationToken ct) =>
+hd.MapGet("/users/summary", async (HttpContext http, string? sid, int? days, InsightsService svc, HelpdeskService desk, CancellationToken ct) =>
 {
     if (sid is null || !HelpdeskService.SidRegex().IsMatch(sid) || sid.Length > 184) return Results.BadRequest("Invalid user.");
+    Viewed(http, desk, "user-summary", targetSid: sid);
     return await svc.UserSummaryAsync(sid, days ?? 30, ct) is { } u ? Results.Ok(u) : Results.NotFound();
 }).RequireCap(Cap.View);
 
@@ -737,7 +774,7 @@ auditApi.MapGet("/verify", (int? days) =>
 
 auditApi.MapGet("/sinks", (AuditForwarder fw) => Results.Ok(fw.States.Select(x => new
 {
-    name = x.Sink.Name, kind = x.Sink.Kind, target = x.Sink.Target, streams = x.Sink.Options.Streams,
+    name = x.Sink.Name, kind = x.Sink.Kind, target = x.Sink.Target, streams = x.Sink.Options.ActiveStreams(),
     lastSuccess = x.State.LastSuccess, lastError = x.State.LastError, error = x.State.Error, sent = x.State.Sent, pendingBytes = x.State.PendingBytes,
 })));
 

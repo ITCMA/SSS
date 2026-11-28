@@ -171,11 +171,11 @@ public sealed partial class BrokerWorkerPool : IBrokerClient, IHostedService, ID
         return new BrokerPolicies(Str(res, "machine"), list);
     }
 
-    public async Task<BrokerHdx> HdxAsync(string userSid, string uid, CancellationToken ct, bool idsOnly = false)
+    public async Task<BrokerHdx> HdxAsync(string userSid, string uid, CancellationToken ct, bool idsOnly = false, bool liveOnly = false)
     {
         if (!SidRegex().IsMatch(userSid)) throw new ArgumentException("Invalid SID.", nameof(userSid));
         if (!UidRegex().IsMatch(uid)) throw new ArgumentException("Invalid session id.", nameof(uid));
-        var res = await RunAsync(new() { ["op"] = "hdx", ["sid"] = userSid, ["uid"] = uid, ["idsOnly"] = idsOnly }, ct, Math.Max(_options.RequestTimeoutSeconds, _options.Processes.TimeoutSeconds));
+        var res = await RunAsync(new() { ["op"] = "hdx", ["sid"] = userSid, ["uid"] = uid, ["idsOnly"] = idsOnly, ["liveOnly"] = liveOnly }, ct, Math.Max(_options.RequestTimeoutSeconds, _options.Processes.TimeoutSeconds));
         var list = new List<HdxLive>();
         if (res.TryGetProperty("sessions", out var arr) && arr.ValueKind == JsonValueKind.Array)
             foreach (var s in arr.EnumerateArray())

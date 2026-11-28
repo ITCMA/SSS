@@ -2,6 +2,8 @@
 
 [Deutsch](MULTI-SERVER.de.md)
 
+> **Preview.** Behaviour and details may still change in a minor release.
+
 One SSS server in front of one Delivery Controller is the tested baseline. This page lists what changes when your site is bigger.
 The multi-controller and multi-server behaviour below is implemented and covered by unit tests, but has **not yet been verified on a real site with several controllers or web servers**.
 

@@ -94,6 +94,13 @@ public sealed class ProcessOptions
 
     /// <summary>Time limit of the profile folder scan on the VDA; 0 = type only, no size.</summary>
     public int ProfileScanSeconds { get; set; } = 20;
+
+    /// <summary>Reads latency and bandwidth of an open session live on its VDA (the "Get-SssHdx" command of the JEA endpoint) and shows them
+    /// where the Citrix Monitor has no value.</summary>
+    public bool LiveMetrics { get; set; } = true;
+
+    /// <summary>Seconds between two live measurements of the same session, 10 to 300. Within this time everybody gets the same reading.</summary>
+    public int LiveSeconds { get; set; } = 15;
 }
 
 public sealed class MonitorOptions

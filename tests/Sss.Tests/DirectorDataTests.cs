@@ -100,7 +100,7 @@ public class DirectorDataMonitorTests
                 "GatewayPopInfo" => """{"value":[{"GatewayPopName":"pop1","GatewayPopCountry":"Germany","GatewayPopLocation":"Frankfurt"}]}""",
                 "Machines" => """{"value":[{"AgentVersion":"2507.0","OSType":"Windows 11","IsInMaintenanceMode":false,"CurrentRegistrationState":1},{"AgentVersion":"2507.0","OSType":"Windows 11","IsInMaintenanceMode":true,"CurrentRegistrationState":1},{"AgentVersion":"2402.0","OSType":"Windows 11","IsInMaintenanceMode":false,"CurrentRegistrationState":0}]}""",
                 "HistoricalApplicationLaunches" => """{"value":[{"ProcessGUID":"p1","ProcessName":"chrome","StartDate":"2026-11-04T08:01:00Z"},{"ProcessGUID":"p2","ProcessName":"excel","StartDate":"2026-11-04T08:02:00Z","EndDate":"2026-11-04T08:20:00Z","StartupTimeMs":2600}]}""",
-                "EndpointMetrics" => """{"value":[{"SessionKey":"x","CollectedDate":"2026-11-04T08:10:00Z","PercentCPU":12,"PercentMemory":40,"WifiSignalStrength":0},{"SessionKey":"x","CollectedDate":"2026-11-04T08:11:00Z","PercentCPU":20,"PercentMemory":41,"WifiSignalStrength":0}]}""",
+                "EndpointMetrics" => """{"value":[{"SessionKey":"x","CollectedDate":"2026-11-04T08:10:00Z","PercentCPU":12,"PercentMemory":40,"WifiSignalStrength":0,"ConnectionState":2},{"SessionKey":"x","CollectedDate":"2026-11-04T08:11:00Z","PercentCPU":20,"PercentMemory":41,"WifiSignalStrength":0}]}""",
                 "ResourceUtilization" => """{"value":[{"CollectedDate":"2026-11-04T08:10:00Z","PercentCpu":30,"UsedMemory":4000,"TotalMemory":8000,"SessionCount":5},{"CollectedDate":"2026-11-04T08:11:00Z","PercentCpu":50,"UsedMemory":6000,"TotalMemory":8000,"SessionCount":6}]}""",
                 "ApplicationFaults" => """{"value":[{"Id":1,"SessionKey":"x","ProcessName":"outlook","FaultingApplicationPath":"C:\\o.exe","Description":"crash"}]}""",
                 "ConnectionFailureLogs" => """{"value":[{"FailureDate":"2026-11-04T08:00:00Z","ConnectionFailureEnumValue":7,"ConnectionFailureText":"Session limit reached","UserId":42,"MachineId":"@MACHINE@"},{"FailureDate":"2026-11-04T08:05:00Z","ConnectionFailureEnumValue":9,"ConnectionFailureText":"","UserId":43,"MachineId":"@MACHINE@"}]}""".Replace("@MACHINE@", Machine),
@@ -132,6 +132,7 @@ public class DirectorDataMonitorTests
         Assert.Single(d.Tables.Single(t => t.Id == "faults").Rows);
 
         Assert.Contains(d.Series, s => s.Name == "Endpoint.PercentCPU");
+        Assert.DoesNotContain(d.Series, s => s.Name.EndsWith("State", StringComparison.Ordinal));                                      // a state is not a measurement
         Assert.DoesNotContain(d.Series, s => s.Name == "Endpoint.WifiSignalStrength");                                                  // always 0: left out
         var mem = d.Series.Single(s => s.Name == "Vda.MemoryPercent");
         Assert.Equal([50.0, 75.0], mem.Points.Select(p => p[1]));

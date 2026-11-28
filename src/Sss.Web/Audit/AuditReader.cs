@@ -54,7 +54,7 @@ public sealed partial class AuditReader(IReadOnlyList<string> directories)
                     if (++scanned > MaxScanned) { truncated = true; break; }
                     var row = Parse(line);
                     if (row is null || row.Time < q.From || row.Time > q.To || !Matches(row, q)) continue;
-                    rows[row.Id ?? line] = row;
+                    rows.TryAdd(row.Id ?? line, row);   // the local folder is read first: a copy elsewhere cannot replace its record
                 }
                 if (truncated) break;
             }

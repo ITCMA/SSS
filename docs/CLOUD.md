@@ -2,6 +2,8 @@
 
 [Deutsch](CLOUD.de.md)
 
+> **Preview.** Not part of the stability promise of 1.0, including the `Sss:Citrix:Cloud` keys.
+
 SSS can read a **Citrix Cloud** site instead of an on-premises Delivery Controller. This first step is **read-only** and **not yet tested against a real tenant** (it follows the documented Citrix Cloud API; please report what you see).
 
 | Works | Does not work (yet) |
@@ -22,7 +24,7 @@ The log-off and message buttons are hidden and a banner says "read-only". The se
 ```
 
 3. Give the secret through the environment of the application pool, not through a file in the repository: `Sss__Citrix__Cloud__ClientSecret`. The Status tab and the effective configuration mask it.
-4. `Region` is `eu` (api-eu.cloud.com), `us` (api.cloud.com), `ap-s` (api-ap-s.cloud.com) or `jp` (api.citrixcloud.jp). Without Windows authentication toward Citrix, the IIS server needs only outbound HTTPS to that host.
+4. `Region` is `eu` (api-eu.cloud.com), `us` (api.cloud.com), `ap-s` (api-ap-s.cloud.com) or `jp` (api.citrixcloud.jp). Without Windows authentication toward Citrix, the IIS server needs only outbound HTTPS to that host. `ApiBase` (an `https://` address) replaces the address derived from the region; it is meant for tests and normally stays unset.
 
 With `Enabled` the keys `Controllers`, `Discovery` and `Monitor:BaseUrl` are ignored and the process features are switched off. No PowerShell worker is started.
 

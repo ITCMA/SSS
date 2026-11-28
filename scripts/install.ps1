@@ -177,8 +177,10 @@ if ($Update -and -not $exists) { throw "-Update needs an existing installation i
 $previous = "$PhysicalPath.previous"
 if ($exists -and -not $WhatIfPreference) {
     # keep the running version so a failed update can be undone
-    & robocopy $PhysicalPath $previous /MIR /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null
+    # the configuration may hold keys: it is not copied (a restore keeps the one in place anyway)
+    & robocopy $PhysicalPath $previous /MIR /XF sss.config.json sss.local.json /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { Warn "Could not back up the current version to $previous (robocopy exit code $LASTEXITCODE)." }
+    foreach ($copy in 'sss.config.json', 'sss.local.json') { Remove-Item (Join-Path $previous $copy) -Force -ErrorAction SilentlyContinue }
 }
 if ($PSCmdlet.ShouldProcess($PhysicalPath, 'Copy application files')) {
     New-Item -ItemType Directory -Force -Path $PhysicalPath | Out-Null
@@ -322,6 +324,27 @@ if ($HealthEndpoint -and -not $Uninstall) {
             Warn "GET $probeUrl without credentials failed: $($_.Exception.Message) (503 means the Broker is not reachable; 401 means the rule above did not apply, check the site's authentication settings)"
         }
     }
+}
+
+# The audit trail names people and the configuration may hold keys, but folders below inetpub are readable by every local user:
+# take that away for these (administrators, the system and the app pool identity keep their access).
+$identity = $null
+if (Test-Path $poolIisPath) {
+    $model = Get-ItemProperty $poolIisPath -Name processModel
+    if ([string]$model.identityType -eq 'SpecificUser') { $identity = [string]$model.userName }
+    elseif ([string]$model.identityType -eq 'ApplicationPoolIdentity') { $identity = "IIS AppPool\$AppPoolName" }
+}
+if ($identity -and $PSCmdlet.ShouldProcess($PhysicalPath, 'Restrict configuration, logs and data to administrators and the app pool')) {
+    $private = @(@('logs', '(OI)(CI)M'), @('data', '(OI)(CI)M'), @('sss.config.json', 'R'), @('sss.local.json', 'R'))
+    foreach ($entry in $private) {
+        $item = Join-Path $PhysicalPath $entry[0]
+        if (-not (Test-Path -LiteralPath $item)) { continue }
+        & icacls $item /grant "${identity}:$($entry[1])" | Out-Null
+        $granted = $LASTEXITCODE
+        if ($granted -eq 0) { & icacls $item /inheritance:d | Out-Null; & icacls $item /remove:g '*S-1-5-32-545' | Out-Null }
+        if ($granted -ne 0 -or $LASTEXITCODE -ne 0) { Warn "Could not restrict $item; check who can read it." }
+    }
+    Ok 'Configuration, logs and data: no longer readable by every local user'
 }
 
 $httpsBinding = Get-WebBinding -Name $SiteName -Protocol 'https' -ErrorAction SilentlyContinue

@@ -53,7 +53,7 @@ public abstract class AuditSink(SinkOptionsBase options, string name)
     public abstract Task SendAsync(IReadOnlyList<SinkEvent> events, CancellationToken ct);
 
     public bool Wants(SinkEvent e) =>
-        Options.Streams.Contains(e.Stream, StringComparer.OrdinalIgnoreCase)
+        Options.ActiveStreams().Contains(e.Stream, StringComparer.OrdinalIgnoreCase)
         && (Options.Include.Length == 0 || Options.Include.Any(p => e.Action.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
         && (!Options.OnlyProblems || e.IsProblem);
 }
@@ -171,10 +171,15 @@ public static class Cef
 
 public sealed class HttpSink(HttpSinkOptions o, string name) : AuditSink(o, name)
 {
-    private static readonly HttpClient Client = new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = Timeout.InfiniteTimeSpan };
+    // no redirects: headers with keys must only reach the configured address
+    private static readonly HttpClient Client = new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5), AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
     public override string Kind => "http";
-    public override string Target => o.Url;
+    public override string Target => PublicAddress(o.Url);
+
+    /// <summary>An address as it may be shown and logged: scheme, host and port only. Chat webhooks carry their key in the path or query.</summary>
+    public static string PublicAddress(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) ? $"{u.Scheme}://{u.Authority}{(u.PathAndQuery.Length > 1 ? "/…" : "")}" : "…";
 
     /// <summary>Bodies for one batch: one body for the bulk formats, one per event for "Text".</summary>
     public static IReadOnlyList<(string Body, string ContentType)> Bodies(HttpSinkOptions o, IReadOnlyList<SinkEvent> events)
@@ -209,7 +214,7 @@ public sealed class HttpSink(HttpSinkOptions o, string name) : AuditSink(o, name
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(o.TimeoutSeconds, 1, 120)));
             using var resp = await Client.SendAsync(req, cts.Token);
-            if (!resp.IsSuccessStatusCode) throw new IOException($"{o.Url} answered {(int)resp.StatusCode}.");
+            if (!resp.IsSuccessStatusCode) throw new IOException($"{Target} answered {(int)resp.StatusCode}.");
         }
     }
 }

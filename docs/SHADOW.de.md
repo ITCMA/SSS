@@ -37,7 +37,7 @@ SSS vergibt **nicht** das Recht zum Spiegeln. Das entscheidet Windows auf dem VD
    .\Register-SssShadow.ps1 -AllowedHostSuffix 'corp.local'
    ```
 
-   `-AllowedHostSuffix` beschränkt den Starter auf VDAs deiner Domäne (empfohlen). `-Remove` macht alles rückgängig. Test ohne SSS: `.\Start-SssShadow.ps1 -DryRun "sss-shadow://vda01.corp.local/3?control=1"` zeigt den Befehl, den er ausführen würde.
+   `-AllowedHostSuffix` beschränkt den Starter auf VDAs dieser Domäne; ohne die Angabe gilt die Domäne des Helpdesk-PCs (ein PC ohne Domäne braucht den Parameter). `-AllowAnyHost` hebt die Beschränkung auf (nicht empfohlen). `-Remove` macht die Registrierung rückgängig. Test ohne SSS: `.\Start-SssShadow.ps1 -DryRun "sss-shadow://vda01.corp.local/3?control=1"` zeigt den Befehl, den er ausführen würde.
 
 Beim ersten Klick fragt der Browser, ob er den Link öffnen darf; „immer erlauben“ anhaken. Bei Edge oder Chrome kannst du es per Richtlinie für die SSS-Adresse erlauben (`AutoLaunchProtocolsFromOrigins`).
 

@@ -162,8 +162,10 @@ public sealed class MockSessionProvider : ISessionProvider, IHelpdeskProvider, I
         }
     }
 
-    public Task<BrokerHdx> GetHdxAsync(string userSid, string uid, CancellationToken ct, bool idsOnly = false)
+    public Task<BrokerHdx> GetHdxAsync(string userSid, string uid, CancellationToken ct, bool idsOnly = false, bool liveOnly = false)
     {
+        // the repeated measurement moves a little, so the demo draws a curve
+        var wave = Math.Sin(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 40000.0);
         lock (_gate)
         {
             if (!_items.Any(e => e.OwnerSid == userSid && e.Info.Uid == uid && e.Info.State != SessionState.Ended)) throw new InvalidOperationException("Session not found.");
@@ -172,11 +174,13 @@ public sealed class MockSessionProvider : ISessionProvider, IHelpdeskProvider, I
                 new HdxLive(2, "Session 2",
                 [
                     new("Output Session Bandwidth", 3650000), new("Input Session Bandwidth", 38000), new("Output Session Line Speed", 25000000), new("Latency - Session Average", 46),
+                    new("Latency - Last Recorded", liveOnly ? Math.Round(46 + 14 * wave) : 46),
                     new("Output Thinwire Bandwidth", 3200000), new("Output Audio Bandwidth", 41000), new("Output Printer Bandwidth", 1200), new("Output Clipboard Bandwidth", 300),
                     new("Output Drive Bandwidth", 9000), new("Input Clipboard Bandwidth", 0),
                 ],
                 [new("Office-Printer (from DEMO-PC) in session 2", "HP Universal Printing PCL 6", true)],
-                ["V: -> \\\\Client\\C$", "W: -> \\\\Client\\D$"], [],
+                ["G: -> \\\\files.demo.local\\team", "g: -> \\\\files.demo.local\\team (profile)", "U: -> \\\\files.demo.local\\home\\demo.user (profile)",
+                    "client|C:|Fixed|Local Disk (C: on DEMO-PC)", "client|E:|Removable|USB Stick (E: on DEMO-PC)"], [],
                     null,
                     [new("gpu", "NVIDIA A16-4Q (demo)", "4096 MB · 537.13 · OK"), new("audio", "Speakers (Citrix HDX Audio)", "OK"), new("audio", "Microphone (Citrix HDX Audio)", "OK"),
                      new("usb", "USB Input Device (demo keyboard)", "OK"), new("citrix", "Citrix Virtual Display Driver", "OK")]),

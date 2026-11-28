@@ -14,7 +14,7 @@ The **HDX** tab of the expert view answers the questions a support person asks a
 | Channel tiles | **drives, clipboard, printing, audio, USB devices, graphics, network and session**, each *allowed*, *restricted* (read only, to the client only ...), *blocked*, *configured* or *not set*, with the live use per channel as a bar | the **Citrix policies in force** (as in the Policies tab) and the VDA counters |
 | Findings | plain language: "USB devices: switched off by policy, so a missing function there is intended", "a policy limits the session to 4000 kbit/s and it uses 3650 kbit/s" | rules in SSS |
 | Printers | the printers the client created in the session | VDA (Windows printers of the session) |
-| Drives | drives mapped in the session (client drives appear as `\Client\C$`), found through the logon sessions of the user (**experimental**) | VDA (WMI) |
+| Drives | network drives of the session, each once (marked *from the user profile* when only the profile knows it), and separately the drives of the endpoint with label and type, as Citrix reports them for the session (**experimental**) | VDA (WMI, including `root\citrix\hdx`, and registry) |
 | Devices | graphics adapters (GPU) with memory and driver, sound devices, USB devices and Citrix virtual devices of the VDA | VDA (WMI) |
 | Client device | name, address, platform and Workspace app version | Broker and Monitor |
 | Over time | latency and bandwidth series of the session | Monitor |
@@ -38,9 +38,11 @@ The live part needs the read-only JEA command `Get-SssHdx`, which comes with `In
 
 Counter names differ between VDA versions. Every part is tried on its own; if one fails, the others still show and the helpdesk finds a short note under *Notes of the VDA* (for example the counter instances it found). Without the new command on the VDA the tab still shows the groups rated from the policies and says that live values are missing.
 
+The same counters feed the [live measurement](DATA-SOURCES.md#live-measurement-on-the-vda) of latency and bandwidth in the session list and the expert view.
+
 ## Limits
 
-- Which drives are **really** connected is read from outside the session and may be incomplete; treat the list as a hint.
+- Which drives are **really** connected is read from outside the session and may be incomplete; treat the list as a hint. If the VDA reports no drive of the endpoint, the tab says so. The Drives tile shows what the policies allow.
 - Printers are matched to the session by the session number in their name (in any language), so a user's view never lists the printers of other sessions. Audio, USB and Citrix devices are read per VDA: on a single-session VDI they are the session's devices; on a server with several sessions they cannot be told apart and are **not shown**, to protect the other users (the graphics adapters, which are hardware, still are). Which USB or audio devices the client **offers** is not visible to the VDA until they are redirected.
 - The list of printers depends on how the VDA names the printers of a session.
 - Policies that Citrix applies by a name SSS does not know show up as *configured* or are not assigned to a group. They stay visible in the Policies tab.

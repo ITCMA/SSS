@@ -112,7 +112,7 @@
                         "default": ""
                       },
                       "Streams": {
-                        "description": "\"audit\", \"ops\" or both.",
+                        "description": "\"audit\", \"ops\" or both. Not set or empty = both.",
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -213,7 +213,7 @@
                         "default": ""
                       },
                       "Streams": {
-                        "description": "\"audit\", \"ops\" or both.",
+                        "description": "\"audit\", \"ops\" or both. Not set or empty = both.",
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -310,7 +310,7 @@
                         "default": ""
                       },
                       "Streams": {
-                        "description": "\"audit\", \"ops\" or both.",
+                        "description": "\"audit\", \"ops\" or both. Not set or empty = both.",
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -383,7 +383,7 @@
                         "default": ""
                       },
                       "Streams": {
-                        "description": "\"audit\", \"ops\" or both.",
+                        "description": "\"audit\", \"ops\" or both. Not set or empty = both.",
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -765,6 +765,16 @@
                   "description": "Time limit of the profile folder scan on the VDA; 0 = type only, no size.",
                   "type": "integer",
                   "default": 20
+                },
+                "LiveMetrics": {
+                  "description": "Reads latency and bandwidth of an open session live on its VDA (the \"Get-SssHdx\" command of the JEA endpoint) and shows them where the Citrix Monitor has no value.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "LiveSeconds": {
+                  "description": "Seconds between two live measurements of the same session, 10 to 300. Within this time everybody gets the same reading.",
+                  "type": "integer",
+                  "default": 15
                 }
               },
               "additionalProperties": false
@@ -830,7 +840,11 @@
             },
             "IgnoreDeliveryGroups": {
               "description": "Delivery groups in which parallel use is harmless (for example a group without profile management). Overlaps with one of them are ignored.",
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
             }
           },
           "additionalProperties": false

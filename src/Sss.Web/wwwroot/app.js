@@ -16,6 +16,7 @@ const state = {
   lang: 'en', dict: {}, fallback: {}, range: '24h', filter: '', csrf: null, data: null, timer: null,
   sort: { live: { key: 'started', dir: -1 }, hist: { key: 'ended', dir: -1 }, hd: { key: 'user', dir: 1 } },
   // view: 'mine' = own sessions, 'hdlist' = helpdesk search/overview, 'hduser' = sessions of the chosen user
+  liveSeconds: 0, vda: new Map(),   // live measurements read on the VDAs, per session, kept while the page is open
   view: 'mine', target: null, shadow: false, helpdesk: false, caps: {}, cfg: null, reasonRequired: false, hdFilter: '', hdLive: null, expert: false, detailsCtx: null, msgTarget: null, limits: { rttWarn: 80, loadWarn: 7000 }, quality: null,
 };
 
@@ -184,23 +185,29 @@ function buildHeads() {
 // ---------- rendering ----------
 const SYMBOL = { good: '✔', warning: '▲', critical: '✖', unknown: '?' };
 
-function qualityCell(q, live = false) {
+function qualityCell(q, live = false, vda = null) {
   const line = (labelKey, health, detail) => el('span', { class: `badge h-${health}`, title: detail },
     el('span', { class: 'dot', 'aria-hidden': 'true', text: SYMBOL[health] }),
     el('span', { text: `${t(labelKey)}: ${t('health' + health[0].toUpperCase() + health.slice(1))}` }));
-  const fe = [q.icaRttMs != null ? `${t('rtt')} ${q.icaRttMs} ms` : null,
-    q.bandwidthKbps != null ? `${t('bandwidth')} ${(q.bandwidthKbps / 1000).toFixed(1)} Mbit/s` : null].filter(Boolean).join(' · ');
-  const be = [q.logonSeconds != null ? `${t('logon')} ${q.logonSeconds} s` : null,
-    q.loadIndex != null ? `${t('load')} ${q.loadIndex}` : null].filter(Boolean).join(' · ');
+  // the measured values stand under each light; for a running session a missing one is shown as such
+  const value = (label, v, text) => (v != null ? `${t(label)} ${text}` : live ? `${t(label)} –` : null);
+  // what the Monitor does not know is taken from the live reading of the VDA and says so
+  const fromVda = q.icaRttMs == null ? vda?.rttMs ?? null : null;
+  const used = q.bandwidthKbps == null && vda?.outputKbps != null ? `${t('bandwidthUsed')} ${fmtBps(vda.outputKbps * 1000)} (${t('liveTag')})` : null;
+  const fe = [fromVda != null ? `${t('rtt')} ${fromVda} ms (${t('liveTag')})` : value('rtt', q.icaRttMs, `${q.icaRttMs} ms`),
+    used ?? value('bandwidth', q.bandwidthKbps, `${new Intl.NumberFormat(state.lang, { maximumFractionDigits: 1 }).format((q.bandwidthKbps ?? 0) / 1000)} Mbit/s`)].filter(Boolean).join(' · ');
+  const frontend = q.frontend === 'unknown' && fromVda != null ? rttHealth(fromVda) : q.frontend;
+  const be = [value('logon', q.logonSeconds, `${q.logonSeconds} s`), value('load', q.loadIndex, `${q.loadIndex}`)].filter(Boolean).join(' · ');
   const hints = [];
-  if (q.frontend === 'warning' || q.frontend === 'critical') {
+  if (frontend === 'warning' || frontend === 'critical') {
     // name the metric that caused the rating, so the hint is specific
-    if (q.icaRttMs != null && q.icaRttMs >= (state.limits.rttWarn)) hints.push(t('hintClientRtt'));
+    if ((q.icaRttMs ?? fromVda) != null && (q.icaRttMs ?? fromVda) >= (state.limits.rttWarn)) hints.push(t('hintClientRtt'));
     else hints.push(t('hintClientBw'));
   }
-  if (live && q.frontend === 'unknown') hints.push(t('hintClientUnknown'));
+  if (live && frontend === 'unknown') hints.push(t('hintClientUnknown'));
+  const values = (text) => (text ? el('small', { class: 'qvals', text }) : null);
   if (q.backend === 'warning' || q.backend === 'critical') hints.push(t(q.loadIndex != null && q.loadIndex >= state.limits.loadWarn ? 'hintBackendLoad' : 'hintBackendLogon'));
-  const box = el('div', { class: 'q' }, line('qualityClient', q.frontend, fe), line('qualityBackend', q.backend, be));
+  const box = el('div', { class: 'q' }, line('qualityClient', frontend, fe), values(fe), line('qualityBackend', q.backend, be), values(be));
   for (const h of hints) box.append(el('small', { class: 'hint', text: h }));
   return box;
 }
@@ -295,7 +302,7 @@ function liveCards(live) {
       el('div', { class: 'card-head' },
         el('h3', { text: s.resourceName }), el('small', { class: 'muted', text: t(s.resourceType === 'Desktop' ? 'typeDesktop' : 'typeApp') }),
         el('span', { class: `state-${s.state}`, text: ` ${t(s.state === 'active' ? 'stateActive' : 'stateDisconnected')}` })),
-      qualityCell(s.quality, true),
+      qualityCell(s.quality, true, vdaSample(s)),
       el('div', { class: 'rowactions' }, logoff),
       el('details', {}, el('summary', { text: t('details') }),
         el('dl', { class: 'facts' }, row('colGroup', s.deliveryGroup), row('colMachine', s.machine), row('colStarted', fmtDate(s.startTime)),
@@ -333,7 +340,7 @@ function renderTables() {
       cell(t('colDuration'), fmtDur(durationOf(s))),
       cell(t('colIdle'), fmtDur(s.idleSeconds)),
       cell(t('colClient'), clientCell(s)),
-      cell(t('colQuality'), qualityCell(s.quality, true)),
+      cell(t('colQuality'), qualityCell(s.quality, true, vdaSample(s))),
       cell(t('colAction'), actions(s, btn, true)));
   }));
   emptyNote($('live-empty'), live.length, state.data.live.length, f, () => { state.filter = ''; $('filter').value = ''; render(); });
@@ -1098,7 +1105,7 @@ async function openMachine(name) {
   const recTable = (rows) => rows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'smalltable' }, el('tbody', {}, ...rows.map((x) => el('tr', {},
     el('td', { text: fmt(x.at) }), el('td', { text: x.name }), el('td', { text: x.user ?? '' })))))) : el('p', { class: 'muted', text: t('machNone') });
   body.replaceChildren(
-    el('dl', { class: 'facts' }, ...facts.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: String(v) })])),
+    el('dl', { class: 'facts' }, ...facts.map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: String(v) })))),   // one box per pair, or the grid separates label and value
     sect(t('machAvail'), availabilityBand(d.outages ?? [])),
     d.strip ? sect(t('insStrips'), (() => { const w = el('div', { class: 'stripgrid one' }); renderStripsInto(w, d.strip); return w; })()) : '',
     sect(t('insFaults'), recTable(d.faults)), sect(t('insFailures'), recTable(d.failures)),
@@ -1472,20 +1479,34 @@ const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(SVGNS, t
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 // Citrix durations are milliseconds; show seconds as well once they are long enough to be hard to read.
-function fmtItem(i) {
+function fmtItem(i, group) {
   if (ISO.test(i.value)) return fmtDateMs(i.value);
+  if (group === 'network' && i.value === '0' && /Rtt|Latency/i.test(i.key)) return t('qNotMeasured');   // the Monitor writes 0 for "no measurement"
   if (i.unit === 'ms' || (/Duration$/.test(i.key) && /^\d+$/.test(i.value))) {
     const ms = Number(i.value);
     return ms >= 1000 ? `${ms} ms (${fmtMs(ms)})` : `${ms} ms`;
   }
-  return i.unit ? `${i.value} ${i.unit}` : i.value;
+  if (ENUMS[i.key]?.[i.value] && group !== 'network') return `${ENUMS[i.key][i.value]} (${i.value})`;
+  return localDecimal(i.unit ? `${i.value} ${i.unit}` : i.value);
+}
+// numbers of the Monitor that stand for a name (Citrix Monitor OData enumerations, shown with the Citrix term and the number)
+const ENUMS = {
+  ConnectionState: ['Unknown', 'Connected', 'Disconnected', 'Terminated', 'PreparingSession', 'Active', 'Reconnecting', 'NonBrokeredSession', 'Other', 'Pending'],
+  SessionType: ['Desktop', 'Application'],
+  CurrentRegistrationState: ['Unknown', 'Registered', 'Unregistered'],
+  CurrentPowerState: ['Unknown', 'Unavailable', 'Off', 'On', 'Suspended', 'TurningOn', 'TurningOff', 'Suspending', 'Resuming', 'Unmanaged', 'NotSupported', 'VirtualMachineNotFound'],
+};
+// "8.7 GB" or "36.2 Mbit/s" with the decimal sign of the chosen language
+function localDecimal(text) {
+  const sign = new Intl.NumberFormat(state.lang).format(1.1).charAt(1);
+  return typeof text === 'string' ? text.replace(/^(\d+)\.(\d+) (KB|MB|GB|TB|kbit\/s|Mbit\/s)$/, `$1${sign}$2 $3`) : text;
 }
 
 const isDurationItem = (i) => /Duration$/.test(i.key) && /^\d+(\.\d+)?$/.test(i.value) && i.unit !== 'kbit/s';
 
 // A value cell: durations are colored by rating, and behind the end of a Start/End pair the difference is shown.
-function valueNode(i, byKey) {
-  const text = fmtItem(i);
+function valueNode(i, byKey, group) {
+  const text = fmtItem(i, group);
   if (isDurationItem(i)) return rateEl(rateMs(i.key.replace(/Duration$/, ''), Number(i.value)), text);
   const m = /^(.*)EndDate$/.exec(i.key), start = m && byKey.get(`${m[1]}StartDate`);
   if (m && start && ISO.test(i.value) && ISO.test(start.value)) {
@@ -1506,7 +1527,8 @@ const fieldLabel = (k) => k.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
 
 function groupBox(g) {
   const dl = el('dl'), byKey = new Map(g.items.map((i) => [i.key, i]));
-  for (const i of g.items) dl.append(el('dt', { text: fieldLabel(i.key) }), el('dd', {}, valueNode(i, byKey)));
+  const items = [...new Map(g.items.map((i) => [`${i.key}=${i.value}`, i])).values()];
+  for (const i of items) dl.append(el('dt', { text: fieldLabel(i.key) }), el('dd', {}, valueNode(i, byKey, g.id)));
   return el('section', { class: 'group' }, el('h3', { text: t(GROUP_TITLE[g.id] ?? g.id) }), dl);
 }
 
@@ -1557,9 +1579,11 @@ function chart(title, series, opts = {}) {
   const full = new Intl.DateTimeFormat(state.lang, { dateStyle: 'short', timeStyle: 'medium' });
   const val = new Intl.NumberFormat(state.lang, { maximumFractionDigits: 1 });
 
-  for (let i = 0; i <= 4; i++) {
-    const y = sy((yMax / 4) * i);
-    svg.append(svgEl('line', { class: i === 0 ? 'axis' : 'grid', x1: L, y1: y, x2: W - R, y2: y }), label(num.format((yMax / 4) * i), L - 4, y + 4, 'end'));
+  // whole numbers (a number of sessions) get whole grid lines, not 0.3 and 0.8
+  const parts = pts.every((p) => Number.isInteger(p[1])) ? [4, 5, 2, 1].find((n) => yMax % n === 0) ?? 4 : 4;
+  for (let i = 0; i <= parts; i++) {
+    const y = sy((yMax / parts) * i);
+    svg.append(svgEl('line', { class: i === 0 ? 'axis' : 'grid', x1: L, y1: y, x2: W - R, y2: y }), label(num.format((yMax / parts) * i), L - 4, y + 4, 'end'));
   }
   const ticks = timeTicks(x0, x1, 5);
   ticks.forEach((x, i) => {
@@ -1690,7 +1714,8 @@ function buildTopology(d, s) {
 }
 const ctxMachine = (s) => s.machine;
 
-function buildCharts(series) {
+// sessionHint: in the view of one session say why the curves of the session itself are missing, instead of showing only those of the machines
+function buildCharts(series, sessionHint) {
   const is = (re) => (s) => re.test(s.name);
   const bw = series.filter(is(/Bandwidth/i));
   const dc = series.filter(is(/^(Dc|Server)/i));
@@ -1709,7 +1734,11 @@ function buildCharts(series) {
   for (const [title, list, lines] of [[t('chartNetwork'), net, rttLines], [t('chartBandwidth'), bwUsed], [t('chartBandwidthAvail'), bwAvail], [t('chartDatacenter'), dc],
     [t('chartEndpointLoad'), epCpu], [t('chartEndpointNet'), epNet], [t('chartVdaLoad'), vdaLoad], [t('chartVdaSessions'), vdaSessions]])
     if (list.length) box.append(chart(title, list.slice(0, 4), { lines }));
+    // in the view of one session every curve of the session has its place: without values it says so instead of silently missing
+    else if (sessionHint && ![t('chartVdaLoad'), t('chartVdaSessions')].includes(title))
+      box.append(el('figure', { class: 'chart empty' }, el('h3', { text: title }), el('p', { class: 'muted', text: t('chartEmpty') })));
   const out = [box.childElementCount ? box : el('p', { class: 'muted', text: t('chartNoData') })];
+  if (sessionHint && !net.length && !bw.length && !dc.length) out.unshift(el('p', { class: 'muted', text: t('chartNoSession') }));
   if (more.length) {
     const rest = el('div', { class: 'charts' });
     for (const s of more.slice(0, 12)) rest.append(chart(fieldLabel(s.name), [s]));
@@ -1731,7 +1760,7 @@ function buildGroupLogon(s) {
     .then((g) => {
       if (!g || g.sessions < 3) return;
       const own = s.quality.logonSeconds, rel = own > g.avgSeconds * 1.33 ? '▲' : own < g.avgSeconds * 0.75 ? '▼' : '≈';
-      p.textContent = t('groupLogon', { own, group: s.deliveryGroup, avg: g.avgSeconds, median: g.medianSeconds, p90: g.p90Seconds, rel });
+      p.textContent = t('logonCompare', { own, group: s.deliveryGroup, avg: g.avgSeconds, median: g.medianSeconds, p90: g.p90Seconds, rel });
       p.hidden = false;
     }).catch(() => {});
   return p;
@@ -1748,13 +1777,16 @@ function buildStability(d) {
     el('p', { class: bad ? 'state-disconnected' : 'muted', text: t(bad ? 'stabUnstable' : 'stabStable') }));
 }
 
-function buildQuality(s) {
-  const q = s.quality, Q = state.quality;
+function buildQuality(s, vda = null) {
+  const Q = state.quality;
   if (!Q) return el('div');
+  // the Monitor stays the source; only a latency it does not know comes from the live reading of the VDA
+  const fromVda = s.quality.icaRttMs == null && vda?.rttMs != null;
+  const q = fromVda ? { ...s.quality, icaRttMs: vda.rttMs, frontend: s.quality.frontend === 'unknown' ? rttHealth(vda.rttMs) : s.quality.frontend } : s.quality;
   const num = new Intl.NumberFormat(state.lang, { maximumFractionDigits: 1 });
   const sides = [
     ['qualityClient', q.frontend, 'client', [
-      { label: t('metricRtt'), v: q.icaRttMs, text: (v) => `${num.format(v)} ms`, health: rateValue(q.icaRttMs, Q.rttWarnMs, Q.rttCritMs, true),
+      { label: t('metricRtt'), v: q.icaRttMs, text: (v) => `${num.format(v)} ms${fromVda ? ` (${t('liveTag')})` : ''}`, health: rateValue(q.icaRttMs, Q.rttWarnMs, Q.rttCritMs, true),
         rule: t('ruleHigher', { warn: `${Q.rttWarnMs} ms`, crit: `${Q.rttCritMs} ms` }) },
       { label: t('metricBandwidth'), v: q.bandwidthKbps, text: (v) => `${num.format(v / 1000)} Mbit/s`, health: rateValue(q.bandwidthKbps, Q.bandwidthWarnKbps, Q.bandwidthCritKbps, false),
         rule: t('ruleLower', { warn: `${num.format(Q.bandwidthWarnKbps / 1000)} Mbit/s`, crit: `${num.format(Q.bandwidthCritKbps / 1000)} Mbit/s` }) },
@@ -1771,8 +1803,10 @@ function buildQuality(s) {
     const bad = rows.filter((r) => r.health === 'warning' || r.health === 'critical');
     let why;
     if (health === 'unknown') why = t(s.state === 'ended' && kind === 'client' ? 'qUnknownEnded' : kind === 'client' ? 'qUnknownClient' : 'qUnknownBackend');
+    if (health === 'unknown' && kind === 'client' && s.state !== 'ended' && state.processes) why += ` ${t('qSeeHdx')}`;
     else if (bad.length) why = t('qCause', { list: bad.map((r) => `${r.label} ${r.text(r.v)} (${healthWord(r.health)})`).join('; ') });
     else why = t('qAllGood');
+    if (kind === 'client' && fromVda) why += ` ${t('qFromVda')}`;
     const hint = [];
     if (kind === 'client' && (health === 'warning' || health === 'critical')) hint.push(t(q.icaRttMs != null && q.icaRttMs >= Q.rttWarnMs ? 'hintClientRtt' : 'hintClientBw'));
     if (kind === 'backend' && (health === 'warning' || health === 'critical')) hint.push(t(q.loadIndex != null && q.loadIndex >= Q.loadWarn ? 'hintBackendLoad' : 'hintBackendLogon'));
@@ -1783,11 +1817,12 @@ function buildQuality(s) {
         el('td', { 'data-label': t('qValue'), text: r.v != null ? r.text(r.v) : t('qNotMeasured') }),
         el('td', { 'data-label': t('qRating') }, el('span', { class: `badge h-${r.health}` }, el('span', { class: 'dot', 'aria-hidden': 'true', text: SYMBOL[r.health] }), el('span', { text: healthWord(r.health) }))),
         el('td', { 'data-label': t('qRule'), class: 'muted', text: r.rule })))));
+    const reading = kind === 'client' && vda ? el('p', { class: 'muted', text: t('liveNow', { time: liveTime(vda), values: liveValues(vda) }) }) : null;
     const measured = kind === 'client' && q.measuredAt
       ? el('p', { class: 'muted', text: t('qMeasuredAt', { time: fmtDate(q.measuredAt), age: fmtDur(Math.max(0, Math.round((Date.now() - new Date(q.measuredAt)) / 1000))) }) }) : null;
     box.append(el('div', { class: 'qside' },
       el('h4', {}, el('span', { class: `badge h-${health}` }, el('span', { class: 'dot', 'aria-hidden': 'true', text: SYMBOL[health] }), el('span', { text: `${t(titleKey)}: ${healthWord(health)}` }))),
-      el('p', { text: why }), ...hint.map((h) => el('p', { class: 'muted', text: h })), table, measured));
+      el('p', { text: why }), ...hint.map((h) => el('p', { class: 'muted', text: h })), table, ...[measured, reading].filter(Boolean)));
   }
   box.append(el('p', { class: 'muted', text: t('qNote') }));
   return box;
@@ -1834,6 +1869,7 @@ function detailTable(tb) {
 
 // ---------- profile type and size (read on the VDA, on demand) ----------
 const fmtMb = (mb) => mb == null ? '–' : mb >= 1024 ? `${new Intl.NumberFormat(state.lang, { maximumFractionDigits: 1 }).format(mb / 1024)} GB` : `${mb} MB`;
+const folderName = (path) => path.replaceAll('(files)', t('profileLooseFiles'));
 const PROFILE_TYPE = { Local: 'profileTypeLocal', Roaming: 'profileTypeRoaming', 'Citrix UPM': 'profileTypeUpm', FSLogix: 'profileTypeFslogix' };
 
 function profileRows(p) {
@@ -1844,7 +1880,7 @@ function profileRows(p) {
   if (p.containerMb != null) rows.push([t('profileContainerSize'), p.containerMaxMb ? `${fmtMb(p.containerMb)} / ${fmtMb(p.containerMaxMb)}` : fmtMb(p.containerMb)]);
   if (p.sizeMb != null) rows.push([t('profileSize'), `${fmtMb(p.sizeMb)}${p.sizePartial ? ` ${t('profilePartial')}` : ''}`]);
   const top = p.tree.filter((n) => !n.path.includes('\\')).slice(0, 5);
-  if (top.length) rows.push([t('profileTop'), top.map((f) => `${f.path} ${fmtMb(f.mb)}`).join(', ')]);
+  if (top.length) rows.push([t('profileTop'), top.map((f) => `${folderName(f.path)} ${fmtMb(f.mb)}`).join(', ')]);
   if (p.redirected.length) rows.push([t('profileRedirected'), p.redirected.map((r) => r.name).join(', ')]);
   else if (p.type !== 'Local') rows.push([t('profileRedirected'), t('profileNoneFound')]);
   const flags = [p.temporary && t('profileTemporary'), p.mandatory && t('profileMandatory')].filter(Boolean);
@@ -1864,8 +1900,8 @@ function profileTree(p) {
     (parent ? parent.kids : roots).push(n);
   }
   const row = (n) => {
-    const line = el('span', { class: 'tnode' }, el('span', { class: 'tname', text: n.path.split('\\').pop() }),
-      el('progress', { value: n.mb, max: total, 'aria-label': `${n.path} ${fmtMb(n.mb)}` }), el('span', { class: 'tsize', text: fmtMb(n.mb) }));
+    const line = el('span', { class: 'tnode' }, el('span', { class: 'tname', text: folderName(n.path.split('\\').pop()) }),
+      el('progress', { value: n.mb, max: total, 'aria-label': `${folderName(n.path)} ${fmtMb(n.mb)}` }), el('span', { class: 'tsize', text: fmtMb(n.mb) }));
     if (!n.kids.length) return el('div', { class: 'tleaf' }, line);
     n.kids.sort((a, b) => b.mb - a.mb);
     return el('details', {}, el('summary', {}, line), ...n.kids.map(row));
@@ -1881,8 +1917,10 @@ function profileHints(p, d) {
     hints.push({ id: 'profileLoadSlow', level: 'warn', args: { s: Math.round(step.durationMs / 1000), p: Math.round((step.durationMs / d.waterfall.totalMs) * 100) } });
   const order = { crit: 0, warn: 1, info: 2 };
   return hints.sort((a, b) => order[a.level] - order[b.level]).map((h) => el('li', { class: `finding ${h.level}` }, el('span', { class: 'dot', 'aria-hidden': 'true', text: h.level === 'info' ? 'ℹ' : h.level === 'warn' ? '▲' : '✖' }),
-    el('span', { text: t(`hint_${h.id}`, h.args ?? {}) })));
+    el('span', { text: t(`hint_${h.id}`, localSizes(h.args ?? {})) })));
 }
+// sizes arrive as "8.7 GB": written with the decimal sign of the chosen language
+const localSizes = (args) => Object.fromEntries(Object.entries(args).map(([k, v]) => [k, localDecimal(v)]));
 
 function profileConfig(p) {
   const parts = [];
@@ -1897,13 +1935,13 @@ function renderProfile(ctx, out) {
   const dl = el('dl');
   for (const [k, v] of profileRows(p)) dl.append(el('dt', { text: k }), el('dd', { text: v }));
   const hints = profileHints(p, ctx.d);
-  out.replaceChildren(dl,
+  out.replaceChildren(...[dl,
     hints.length ? el('ul', { class: 'hints' }, ...hints) : null,
     p.tree.length ? el('div', { class: 'ptree' }, el('h4', { text: t('profileTree') }), ...profileTree(p)) : null,
     p.files.length ? el('div', { class: 'pfiles' }, el('h4', { text: t('profileFiles') }),
       ...p.files.map((f) => el('div', { class: 'tleaf' }, el('span', { class: 'tnode' }, el('span', { class: 'tname', text: f.path.split('\\').pop(), title: f.path }),
         el('span', { class: 'tpath', text: f.path }), el('span', { class: 'tsize', text: fmtMb(f.mb) }))))) : null,
-    profileConfig(p));
+    profileConfig(p)].filter(Boolean));
 }
 
 function buildProfileSection(ctx) {
@@ -1961,11 +1999,32 @@ function buildPolicySection(ctx) {
 const HDX_IDS = ['drive', 'clipboard', 'printing', 'audio', 'usb', 'graphics', 'network'];
 const HDX_COUNTER = { drive: /Drive/i, clipboard: /Clipboard/i, printing: /Printer/i, audio: /Audio/i, usb: /USB/i, graphics: /Thinwire|Graphics|Framehawk|Display/i };
 const HDX_GLYPH = { allowed: '✔', limited: '▲', blocked: '✖', configured: 'ℹ', unknown: '?' };
-const fmtBps = (bps) => (bps >= 1e6 ? `${(bps / 1e6).toFixed(1)} Mbit/s` : `${Math.round(bps / 1e3)} kbit/s`);
+const fmtBps = (bps) => (bps >= 1e6 ? localDecimal(`${(bps / 1e6).toFixed(1)} Mbit/s`) : `${Math.round(bps / 1e3)} kbit/s`);
 // the counters of the VDA, read as bits per second; line speed and "available" counters are not use
 const hdxUse = (live, re) => (live?.counters ?? []).filter((c) => /Bandwidth/i.test(c.name) && !/Available|Line Speed/i.test(c.name) && re.test(c.name)).reduce((a, c) => a + c.value, 0);
 
-function hdxMetric(label, value) { return el('div', { class: 'hdxmetric' }, el('span', { class: 'muted', text: label }), el('b', { text: value })); }
+function hdxMetric(label, value, more) { return el('div', { class: 'hdxmetric' }, el('span', { class: 'muted', text: label }), el('b', { text: value }), more ? el('small', { class: 'muted', text: more }) : null); }
+
+// policy names of switched-off sub-functions in words; unknown ones stay as the VDA names them
+const HDX_OFF = [[/^(Network|Remote)Drives?$/i, 'network'], [/^FixedDrives?$/i, 'fixed'], [/^(Floppy|Removable)Drives?$/i, 'removable'], [/^CD-?ROMDrives?$/i, 'cdrom']];
+const hdxOffText = (names) => names.map((n) => { const m = HDX_OFF.find(([re]) => re.test(n)); return m ? t(`hdxOff_${m[1]}`) : n; }).join(', ');
+
+// the same device name several times (microphone and speaker of one headset) is one line with a count; "OK" says nothing and is left out
+function hdxDeviceLines(list) {
+  const seen = new Map();
+  for (const d of list) {
+    const detail = (d.detail ?? '').replace(/(^| [·/] )OK$/, '');
+    const text = detail ? `${d.name} · ${detail}` : d.name;
+    seen.set(text, (seen.get(text) ?? 0) + 1);
+  }
+  return [...seen].map(([text, n]) => el('li', { text: n > 1 ? `${text} (${n}×)` : text }));
+}
+
+function hdxDriveList(drives) {
+  return el('ul', {}, ...drives.map((d) => el('li', {}, d.letter ? el('b', { text: `${d.letter} ` }) : null, el('span', { text: d.path }),
+    d.type ? el('small', { class: 'muted', text: ` · ${t(`hdxType_${d.type}`)}` }) : null,
+    d.fromProfile ? el('small', { class: 'muted', text: ` · ${t('hdxFromProfile')}` }) : null)));
+}
 
 function renderHdx(ctx, v, out) {
   const live = v.live, helpdesk = state.view === 'hduser';
@@ -1975,7 +2034,7 @@ function renderHdx(ctx, v, out) {
   const rtt = q.icaRttMs ?? find(/Latency - Session Average/i);
   const clientBits = [ctx.s.clientName, ctx.s.clientAddress, ctx.s.clientPlatform, ctx.s.clientVersion].filter(Boolean);
   const metrics = el('div', { class: 'hdxmetrics' },
-    clientBits.length ? hdxMetric(t('hdxClient'), clientBits.join(' · ')) : null,
+    clientBits.length ? hdxMetric(t('hdxClient'), clientBits[0], clientBits.slice(1).join(' · ')) : null,
     proto ? hdxMetric(t('hdxProtocol'), proto) : null,
     rtt != null ? hdxMetric(t('hdxRtt'), `${Math.round(rtt)} ms`) : null,
     q.bandwidthKbps != null ? hdxMetric(t('hdxBwFree'), fmtBps(q.bandwidthKbps * 1000)) : null,
@@ -1985,10 +2044,10 @@ function renderHdx(ctx, v, out) {
   const total = Math.max(1, hdxUse(live, /Session/i) || HDX_IDS.reduce((a, id) => a + (HDX_COUNTER[id] ? hdxUse(live, HDX_COUNTER[id]) : 0), 0));
   const tiles = v.channels.map((c) => {
     const use = HDX_COUNTER[c.id] && live ? hdxUse(live, HDX_COUNTER[c.id]) : null;
-    const mode = c.state === 'blocked' ? t('hdxMode_off') : c.mode && c.state !== 'allowed' ? t(`hdxMode_${c.mode}`, { off: (c.off ?? []).join(', ') }) : '';
+    const mode = c.state === 'blocked' ? t('hdxMode_off') : c.mode && c.state !== 'allowed' ? t(`hdxMode_${c.mode}`, { off: hdxOffText(c.off ?? []) }) : '';
     return el('div', { class: `hdxtile st-${c.state}` },
       el('h4', {}, el('span', { text: t(`hdxCh_${c.id}`) }), el('span', { class: `hdxchip ${c.state}`, text: `${HDX_GLYPH[c.state]} ${t(`hdxState_${c.state}`)}` })),
-      el('p', { class: 'muted', text: [mode, c.state === 'unknown' ? t('hdxDefault') : '', c.state === 'configured' ? c.policies.slice(0, 2).map((p) => `${p.name} = ${p.value}`).join(' · ') : ''].filter(Boolean).join(' · ') || ' ' }),
+      el('p', { class: 'muted', text: [mode, c.state === 'unknown' ? t('hdxDefault') : '', c.state === 'configured' ? c.policies.filter((p) => p.value !== '<binary>').slice(0, 2).map((p) => `${p.name} = ${p.value}`).join(' · ') || t('hdxByPolicy') : ''].filter(Boolean).join(' · ') || ' ' }),
       use != null && use >= 1000 ? el('div', { class: 'hdxuse' }, el('div', { class: 'hdxbar', role: 'img', 'aria-label': fmtBps(use) }, el('i', { style: `width:${Math.min(100, Math.max(2, Math.round((use / Math.max(total, use)) * 100)))}%` })), el('small', { class: 'muted', text: fmtBps(use) })) : null,
       helpdesk && c.policies.length ? el('details', {}, el('summary', { text: t('hdxPolicies', { n: c.policies.length }) }),
         el('ul', { class: 'hdxpol' }, ...c.policies.map((p) => el('li', { text: `${p.name} = ${p.value}` })))) : null);
@@ -1998,7 +2057,7 @@ function renderHdx(ctx, v, out) {
   const hints = [...v.hints].sort((a, b) => order[a.level] - order[b.level]).map((h) => {
     const args = { ...(h.args ?? {}) };
     if (args.channel) args.channel = t(`hdxCh_${args.channel}`);
-    if (args.mode) args.mode = t(`hdxMode_${args.mode}`, { off: args.off ?? '' });
+    if (args.mode) args.mode = t(`hdxMode_${args.mode}`, { off: hdxOffText((args.off ?? '').split(', ')) });
     return el('li', { class: `finding ${h.level}` }, el('span', { class: 'dot', 'aria-hidden': 'true', text: h.level === 'info' ? 'ℹ' : '▲' }), el('span', { text: t(`hdxHint_${h.id}`, args) }));
   });
 
@@ -2009,20 +2068,24 @@ function renderHdx(ctx, v, out) {
     extra.push(el('h4', { text: t('hdxPrinters') }), live.printers.length
       ? el('ul', {}, ...live.printers.map((p) => el('li', { text: `${p.name}${p.driver ? ` · ${p.driver}` : ''}${p.default ? ` · ${t('hdxDefaultPrinter')}` : ''}` })))
       : el('p', { class: 'muted', text: t('hdxNone') }));
-    extra.push(el('h4', { text: t('hdxDrives') }), live.drives.length
-      ? el('ul', {}, ...live.drives.map((d) => el('li', { text: d }))) : el('p', { class: 'muted', text: t('hdxNone') }));
+    const network = v.drives.filter((d) => d.kind !== 'client'), client = v.drives.filter((d) => d.kind === 'client');
+    const driveState = v.channels.find((c) => c.id === 'drive')?.state;
+    extra.push(el('h4', { text: t('hdxDrives') }), network.length ? hdxDriveList(network) : el('p', { class: 'muted', text: t('hdxNone') }),
+      el('h4', { text: t('hdxClientDrives') }), client.length ? hdxDriveList(client) : el('p', { class: 'muted', text: t(driveState === 'blocked' ? 'hdxClientDrivesOff' : 'hdxClientDrivesUnknown') }));
     const kinds = ['gpu', 'audio', 'usb', 'citrix'];
-    const devices = kinds.map((k) => [k, (live.devices ?? []).filter((d) => d.kind === k)]).filter(([, l]) => l.length);
+    const citrix = new Set((live.devices ?? []).filter((d) => d.kind === 'citrix').map((d) => d.name));   // Citrix devices of the USB class are listed once
+    const devices = kinds.map((k) => [k, (live.devices ?? []).filter((d) => d.kind === k && !(k === 'usb' && citrix.has(d.name)))]).filter(([, l]) => l.length);
     extra.push(el('h4', { text: t('hdxDevices') }), devices.length
       ? el('div', { class: 'hdxdev' }, ...devices.map(([k, l]) => el('div', {}, el('h5', { text: t(`hdxDev_${k}`) }),
-        el('ul', {}, ...l.map((d) => el('li', { text: d.detail ? `${d.name} · ${d.detail}` : d.name }))))))
+        el('ul', {}, ...hdxDeviceLines(l)))))
       : el('p', { class: 'muted', text: t('hdxNone') }), el('p', { class: 'muted', text: (live.devices ?? []).some((d) => d.kind === 'withheld') ? t('hdxDevicesWithheld') : t('hdxDevicesNote') }));
     if (helpdesk && live.notes.length) extra.push(el('details', {}, el('summary', { text: t('hdxNotes') }), el('ul', { class: 'hdxpol' }, ...live.notes.map((n) => el('li', { text: n })))));
   }
   const series = (ctx.d?.series ?? []).filter((s) => /Rtt|Latency|Bandwidth|Frame|Fps|Thinwire|Audio|Clipboard|Drive|Printer|Usb|Graphic/i.test(s.name));
-  out.replaceChildren(metrics, el('div', { class: 'hdxgrid' }, ...tiles), hints.length ? el('ul', { class: 'hints' }, ...hints) : null,
+  const usesCounters = tiles.some((tile) => tile.querySelector('.hdxuse')) || find(/^Output Session Bandwidth/i) != null;
+  out.replaceChildren(...[metrics, el('div', { class: 'hdxgrid' }, ...tiles), hints.length ? el('ul', { class: 'hints' }, ...hints) : null,
     ...extra, series.length ? el('h4', { text: t('hdxMonitor') }) : null, series.length ? buildCharts(series) : null,
-    el('p', { class: 'muted', text: t('hdxUnitNote') }));
+    usesCounters ? el('p', { class: 'muted', text: t('hdxUnitNote') }) : null].filter(Boolean));   // replaceChildren would write "null" as text
 }
 
 function buildHdxSection(ctx) {
@@ -2057,7 +2120,7 @@ function supportText(s, d, profile) {
     `${t('qualityBackend')}: ${q.backend}${q.logonSeconds != null ? `, logon ${q.logonSeconds} s` : ''}`,
     `SessionKey: ${s.sessionKey}`,
   ];
-  if (d) for (const g of d.groups) if (g.id !== 'technical') for (const i of g.items) lines.push(`${i.key}: ${fmtItem(i)}`);
+  if (d) for (const g of d.groups) if (g.id !== 'technical') for (const i of g.items) lines.push(`${i.key}: ${fmtItem(i, g.id)}`);
   if (d?.waterfall) lines.push(`${t('waterfallTitle')}: ${d.waterfall.steps.map((x) => `${x.id} ${Math.round(x.durationMs)} ms${x.estimated ? '*' : ''}`).join(', ')}`);
   if (profile) for (const [k, v] of profileRows(profile)) lines.push(`${k}: ${v}`);
   return lines.filter(Boolean).join('\n');
@@ -2191,18 +2254,114 @@ async function openDetails(s, tab = 'summary') {
     ctx.d = d;
     $('details-msg').textContent = d.unavailable.length
       ? t('detailsPartial', { parts: d.unavailable.map((p) => t(TABLE_TITLE[p] ?? p)).join(', ') }) : '';
+    const live = canLive(ctx.s);
+    ctx.quality = buildQuality(ctx.s, vdaSample(ctx.s));
+    ctx.liveBox = live ? el('section', { class: 'vdalive', 'aria-live': 'off' }) : null;
     const defs = [
-      { id: 'summary', label: t('tabSummary'), node: el('div', {}, el('div', { class: 'summary' }, buildQuality(ctx.s), buildTopology(d, ctx.s)), buildStability(d), buildGroupLogon(ctx.s), buildWaterfall(d.waterfall)) },
-      { id: 'charts', label: t('tabCharts'), node: buildCharts(d.series) },
+      { id: 'summary', label: t('tabSummary'), node: el('div', {}, el('div', { class: 'summary' }, ctx.quality, buildTopology(d, ctx.s)), buildStability(d), buildGroupLogon(ctx.s), buildWaterfall(d.waterfall)) },
+      { id: 'charts', label: t('tabCharts'), node: el('div', {}, ...[ctx.liveBox, buildCharts(d.series, true)].filter(Boolean)) },
       { id: 'props', label: t('tabProps'), node: el('div', {}, el('div', { class: 'groups' }, ...d.groups.map(groupBox)), ...d.tables.map(detailTable)) },
       ...(state.processes && ctx.s.uid && ctx.s.state !== 'ended' && (state.view !== 'hduser' || state.caps.deep) ? [{ id: 'hdx', label: t('tabHdx'), node: buildHdxSection(ctx) }] : []),
       ...(state.profile && ctx.s.uid && ctx.s.state !== 'ended' && state.view === 'hduser' && state.caps.deep ? [{ id: 'policies', label: t('tabPolicies'), node: buildPolicySection(ctx) }] : []),
       ...(state.profile && ctx.s.uid && ctx.s.state !== 'ended' && (state.view !== 'hduser' || state.caps.deep) ? [{ id: 'profile', label: t('tabProfile'), node: buildProfileSection(ctx) }] : []),
     ];
     $('details-body').replaceChildren(...buildTabs(defs, tab));
+    if (live) startLive(ctx);
   } catch {
     $('details-msg').textContent = t('error');
   }
+}
+
+// ---------- live values read on the VDA: for what the Citrix Monitor does not have ----------
+const LIVE_KEEP = 240, LIVE_PAUSE_AFTER = 15 * 60000;
+const canLive = (s) => state.liveSeconds > 0 && !!s.uid && s.state === 'active' && (state.view !== 'hduser' || !!state.caps.deep);
+const vdaEntry = (uid) => state.vda.get(uid) ?? state.vda.set(uid, { samples: [], asked: 0, next: 0, state: null, pending: null }).get(uid);
+// a reading is shown as the current value only while it is fresh
+function vdaSample(s) {
+  const e = state.vda.get(s.uid), last = e?.samples.at(-1);
+  return s.state === 'active' && last && Date.now() - last.received < Math.max(3 * state.liveSeconds, 120) * 1000 ? last : null;
+}
+const rttHealth = (ms) => (!state.quality ? 'unknown' : ms >= state.quality.rttCritMs ? 'critical' : ms >= state.quality.rttWarnMs ? 'warning' : 'good');
+const liveTime = (sample) => new Intl.DateTimeFormat(state.lang, { timeStyle: 'medium' }).format(new Date(sample.at));
+const liveValues = (x) => [x.rttMs != null ? `${t('rtt')} ${x.rttMs} ms` : null, x.outputKbps != null ? `${t('liveOut')} ${fmtBps(x.outputKbps * 1000)}` : null,
+  x.inputKbps != null ? `${t('liveIn')} ${fmtBps(x.inputKbps * 1000)}` : null, x.lineKbps != null ? `${t('liveLine')} ${fmtBps(x.lineKbps * 1000)}` : null].filter(Boolean).join(' · ');
+
+// Asks the server for a reading unless the last question is younger than maxAge seconds; two callers share one request.
+function readLive(s, maxAge = state.liveSeconds) {
+  const e = vdaEntry(s.uid), hd = state.view === 'hduser';
+  if (hd && state.reasonRequired && !$('reason').value.trim()) { e.state = 'reason'; return Promise.resolve(e); }
+  if (e.pending) return e.pending;
+  if (e.state !== 'reason' && Date.now() - e.asked < Math.max(maxAge, e.next) * 1000 - 1500) return Promise.resolve(e);
+  e.asked = Date.now();
+  const url = hd ? `api/helpdesk/sessions/${encodeURIComponent(s.uid)}/live?sid=${encodeURIComponent(state.target.sid)}&reason=${encodeURIComponent($('reason').value.trim())}` : `api/sessions/${encodeURIComponent(s.uid)}/live`;
+  e.pending = (async () => {
+    try {
+      const r = await fetch(url, { credentials: 'same-origin' });
+      if (!r.ok) { e.state = r.status === 429 ? 'busy' : r.status === 403 ? 'noRight' : 'unavailable'; e.next = 60; return e; }
+      const v = await r.json();
+      e.state = v.state; e.next = v.nextSeconds;
+      if (v.sample && e.samples.at(-1)?.at !== v.sample.at) { e.samples.push({ ...v.sample, received: Date.now() }); if (e.samples.length > LIVE_KEEP) e.samples.shift(); }
+    } catch { e.state = 'unavailable'; e.next = 60; }
+    finally { e.pending = null; }
+    return e;
+  })();
+  return e.pending;
+}
+
+// Session list: running sessions without a latency in the Monitor get one from their VDA, one after the other and at most once a minute.
+async function fillFromVda() {
+  if (state.filling || !state.data || (state.view !== 'mine' && state.view !== 'hduser')) return;
+  state.filling = true;
+  const data = state.data;
+  try {
+    for (const s of data.live.filter((x) => canLive(x) && x.quality?.icaRttMs == null).slice(0, 6)) {
+      if (state.data !== data || document.hidden) break;
+      const before = state.vda.get(s.uid)?.samples.at(-1)?.at;
+      const e = await readLive(s, Math.max(60, state.liveSeconds));
+      if (state.data === data && e.samples.at(-1)?.at !== before) render();
+    }
+  } finally { state.filling = false; }
+}
+
+function renderLive(ctx) {
+  const e = vdaEntry(ctx.s.uid), sample = vdaSample(ctx.s);
+  const fresh = buildQuality(ctx.s, sample);
+  ctx.quality.replaceWith(fresh); ctx.quality = fresh;
+  const points = (key) => e.samples.filter((x) => x[key] != null).map((x) => [Date.parse(x.at), x[key]]);
+  const series = (name, unit, key) => ({ name, unit, points: points(key) });
+  const Q = state.quality;
+  const lines = Q ? [{ y: Q.rttWarnMs, cls: 'warn', label: `${t('healthWarning')} ${Q.rttWarnMs} ms` }, { y: Q.rttCritMs, cls: 'crit', label: `${t('healthCritical')} ${Q.rttCritMs} ms` }] : [];
+  const figures = [[t('liveChartRtt'), [series(t('rtt'), 'ms', 'rttMs')], lines],
+    [t('liveChartBandwidth'), [series(t('liveOut'), 'kbit/s', 'outputKbps'), series(t('liveIn'), 'kbit/s', 'inputKbps')], []],
+    [t('liveChartLine'), [series(t('liveLine'), 'kbit/s', 'lineKbps')], []]]
+    .map(([title, list, ref]) => { const with_ = list.filter((x) => x.points.length); return with_.length ? chart(title, with_, { lines: ref }) : null; }).filter(Boolean);
+  const problem = e.state && e.state !== 'ok' ? el('p', { class: 'muted', text: t(`live_${e.state}`) }) : null;
+  const paused = ctx.livePaused ? el('button', { type: 'button', text: t('liveResume') }) : null;
+  paused?.addEventListener('click', () => startLive(ctx));
+  ctx.liveBox.replaceChildren(...[el('h3', { text: t('liveTitleVda') }), el('p', { class: 'muted', text: t(ctx.livePaused ? 'livePaused' : 'liveIntro', { s: state.liveSeconds }) }), paused, problem,
+    figures.length ? el('div', { class: 'charts' }, ...figures) : problem ? null : el('p', { class: 'muted', text: t('liveWaiting') }),
+    el('h3', { text: t('liveFromMonitor') })].filter(Boolean));
+}
+
+// While the dialog shows the diagnosis or the curves, the session is measured; it pauses after a quarter of an hour so a forgotten page does not measure all day.
+function startLive(ctx) {
+  const until = Date.now() + LIVE_PAUSE_AFTER;
+  clearTimeout(ctx.liveTimer);
+  ctx.livePaused = false;
+  const tick = async () => {
+    if (state.detailsCtx !== ctx || !$('details').open) return;
+    if (Date.now() > until) { ctx.livePaused = true; renderLive(ctx); return; }
+    const looking = !document.hidden && (ctx.quality.offsetParent !== null || ctx.liveBox.offsetParent !== null);
+    if (looking) {
+      await readLive(ctx.s);
+      if (state.detailsCtx !== ctx || !$('details').open) return;
+      renderLive(ctx);
+      render();
+    }
+    ctx.liveTimer = setTimeout(tick, looking ? state.liveSeconds * 1000 : 2000);
+  };
+  renderLive(ctx);
+  tick();
 }
 
 async function copySupport() {
@@ -2313,6 +2472,7 @@ async function load() {
     if (!r.ok) throw new Error(String(r.status));
     state.data = await r.json();
     render();
+    fillFromVda();
     if (state.afterOpen && state.view === 'hduser') {
       const uid = state.afterOpen; state.afterOpen = null;
       const target = state.data.live.find((x) => x.uid === uid);
@@ -2448,6 +2608,7 @@ async function init() {
     document.body.classList.toggle('cloud', !!me.cloud);
     $('cloud').hidden = !me.cloud;
     state.profile = !!me.profile;
+    state.liveSeconds = me.liveSeconds ?? 0;
     state.shadow = !!me.shadow;
     syncTabs();
     refreshSeconds = me.refreshSeconds || 30;
@@ -2460,8 +2621,15 @@ async function init() {
   const shot = QUERY.get('shot');
   if (!$('demo').hidden && state.data?.live[0] && ['details', 'profile', 'processes', 'charts', 'hdx'].includes(shot)) {
     setExpert(true);
+    if (shot === 'charts') {   // a screenshot is taken within seconds: give the live curves some demo history
+      const e = vdaEntry(state.data.live[0].uid);
+      for (let i = 20; i > 0; i--) {
+        const at = Date.now() - i * 15000, w = Math.sin(i / 3);
+        e.samples.push({ at: new Date(at).toISOString(), received: at, rttMs: Math.round(46 + 14 * w), outputKbps: Math.round(3200 + 900 * w), inputKbps: Math.round(40 + 12 * w), lineKbps: 25000 });
+      }
+    }
     if (shot === 'processes') await openProcesses(state.data.live[0]);
-    else { await openDetails(state.data.live[0], shot === 'profile' ? 'profile' : shot === 'charts' ? 'charts' : shot === 'hdx' ? 'hdx' : 'summary'); if (shot === 'profile') document.querySelector('.profile button')?.click(); if (shot === 'hdx') document.querySelector('.hdx button')?.click(); }
+    else { await openDetails(state.data.live[0], shot === 'profile' ? 'profile' : shot === 'charts' ? 'charts' : shot === 'hdx' ? 'hdx' : 'summary'); if (shot === 'profile') document.querySelector('.profile:not(.hdx) button')?.click(); if (shot === 'hdx') document.querySelector('.hdx button')?.click(); }
   }
   if (!$('demo').hidden && shot === 'parallel') document.querySelector('#overlap .ovactions button')?.click();   // opens the details of the parallel-session card
   if (!$('demo').hidden && shot === 'env' && state.caps.admin) { showView('env'); await loadEnv(); }

@@ -1,6 +1,47 @@
 # Changelog
 
-All notable changes to SSS. The project follows [Semantic Versioning](docs/COMPATIBILITY.md); versions below 1.0.0 may still change configuration keys between minor versions, and every such change is listed here.
+All notable changes to SSS. The project follows [Semantic Versioning](docs/COMPATIBILITY.md); versions below 1.0.0 could change configuration keys between minor versions, and every such change is listed here.
+
+## 1.0.0 - 2026-11-28
+
+First stable release. What stays stable and what is preview or internal: [versioning and compatibility](docs/COMPATIBILITY.md). **After the update run `Install-SssJea.ps1` again on every VDA** and `Register-SssShadow.ps1` on helpdesk PCs.
+
+### Security (review of the whole code before 1.0)
+- VDA set-up: `Install-SssJea.ps1` built the endpoint below `C:\ProgramData`, where every user of a multi-user VDA may create files and folders; a prepared folder could have been used to add code to the endpoint at the next set-up. It now builds below `C:\Program Files`, takes over the transcript folder and refuses a link there.
+- SSS server to VDA: the commands of the endpoint are called through the PowerShell API instead of implicit remoting (`Import-PSSession`), so a compromised VDA cannot get code run under the service account. `Test-SssCitrix.ps1 -Vda` does the same.
+- SSS server: `install.ps1` removes the read access of ordinary local users from `sss.config.json`, `logs` and `data` and no longer copies the configuration into the backup of the previous version.
+- Remote support: `Register-SssShadow.ps1` limits the starter to the domain of the PC when no `-AllowedHostSuffix` is given; the unrestricted form needs `-AllowAnyHost`.
+- Audit: the helpdesk overviews that name users (Insights, map, machine page, crash and failure lists, user summary) are recorded; in the Audit tab a copy on a shared folder can no longer replace a local record.
+- HTTP audit destinations: addresses are shown and logged without path and query (chat webhooks carry their key there), and redirects are not followed.
+- HDX tab: users no longer receive the technical notes of the VDA.
+- Profile analysis looks again for a swapped link right before it reads a folder; ending a process acts on the checked process.
+- [Threat model](docs/THREAT-MODEL.md) and [security policy](SECURITY.md) updated.
+
+### Added
+- **Live measurement on the VDA**: latency, bandwidth in use and line speed of an active session, in the session list where the Monitor has no latency, in the diagnosis and as curves under *Over time*. Marked as *live*, nothing is stored; settings `Sss:Citrix:Processes:LiveMetrics` and `LiveSeconds`. Run the new `Install-SssJea.ps1` on the VDAs for the short form of the read.
+
+### Changed
+- Citrix Cloud, several Delivery Controllers and web servers and the detection of Citrix Profile Management are marked **preview**; French, Spanish and Chinese are marked machine-translated.
+
+### Fixed
+- Central logging: `Streams` of a destination now restricts it. Configured values were added to the default, so `["audit"]` or `["ops"]` still sent both streams. Without `Streams` a destination receives both, as before. If you set `Streams` to one stream, the destination now receives only that one.
+- HDX tab: every network drive is listed once, with its letter (before up to three times, as drive letter and as bare path). Drives of the endpoint have their own list and, when SSS cannot read them from the VDA, the tab says so instead of showing nothing.
+- HDX tab: drives of the endpoint (for example the disks of a Mac) are read from Citrix' own WMI data on the VDA and listed with label and type. Run the new `Install-SssJea.ps1` on the VDAs.
+- HDX tab: live counters are found again. The counter instance is matched by the connection name instead of a number that is not the session id (which could also have picked the counters of another session). Run the new `Install-SssJea.ps1` on the VDAs.
+- HDX tab: USB host controllers and root hubs with localized names are no longer listed as USB devices.
+- Overview: the measured values (latency, bandwidth, logon time, server load) are written under the quality lights; a missing one is shown as such.
+- Quality: when the Monitor has no usable samples for a running session, SSS takes latency and bandwidth from its current record (`SessionMetricsLatest`).
+- Over time: every curve of a session has its place and says when the Monitor has no values for it. Sizes in profile findings use the decimal sign of the language.
+- Over time: state codes such as the connection state are no longer drawn as a curve; when the Monitor has no latency or bandwidth for a session yet, the tab says so and the diagnosis points to the live value in the HDX tab; a single chart is no longer blown up to the full width; counts get whole grid lines.
+- Machine page: every value stands under its own label again (labels and values had drifted apart).
+- HDX tab and profile analysis: the word "null" no longer appears when a part is empty. The note about the bars is shown only when there are bars.
+- HDX tab: switched-off sub-functions are named in words, tiles without visible policy values are no longer empty, a device that appears several times is one line with a count, and the client device is easier to read.
+- Expert view: the logon group of the properties had the comparison sentence with its placeholders as title. States of session and machine are named next to their number, a field is listed once. A latency of 0 in the latest measurement reads as not measured.
+- Connection path: SSS no longer claims a direct connection when Citrix reports no gateway; a connection through NetScaler Gateway is not recognised in every case.
+- HDX tab: long policy values stay inside their tile; settings of the Universal Print Driver are listed under printing instead of graphics.
+- Profile analysis: files directly in the profile folder are named in the language of the page.
+- Configuration schema: `Sss:Overlap:IgnoreDeliveryGroups` is described as a list; editors flagged the correct form as an error.
+- Documentation of keys: documented the remaining keys (`Facility`, `AppName` of Syslog destinations, `ApiBase` of Citrix Cloud). A test now checks every key of the schema: it arrives as written, is not reported as unknown and is documented in English and German.
 
 ## 0.4.9 - 2026-11-28 (beta)
 

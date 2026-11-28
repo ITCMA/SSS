@@ -114,6 +114,8 @@ Anwendungen und Prozesse einer Sitzung anzeigen und beenden sowie Profiltyp und 
 | `TimeoutSeconds` | `60` | Zeitlimit einer Prozessanfrage (die Verbindung zum VDA ist langsamer als ein Broker-Aufruf). |
 | `ProfileInfo` | `true` | Zeigt Profiltyp und Größe in der Expertenansicht (Knopf „Profiltyp und Größe ermitteln“). Nutzt denselben JEA-Endpunkt, braucht also `Enabled = true`. |
 | `ProfileScanSeconds` | `20` | Zeitlimit des Profilordner-Scans auf dem VDA; `0` = nur Typ, keine Größe. |
+| `LiveMetrics` | `true` | Liest Latenz und Bandbreite einer aktiven Sitzung live auf ihrem VDA und zeigt sie dort, wo der Citrix Monitor keinen Wert hat. Nutzt denselben JEA-Endpunkt, braucht also `Enabled = true`. |
+| `LiveSeconds` | `15` | Sekunden zwischen zwei Live-Messungen derselben Sitzung (10 bis 300). Innerhalb dieser Zeit bekommen alle denselben Messwert. |
 
 ## Qualitätsschwellen (`Sss:Quality`)
 

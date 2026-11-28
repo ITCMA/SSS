@@ -130,23 +130,23 @@ public class ODataMonitorClientTests
 {
     private const string Sid = "S-1-5-21-1-1-1-1001";
 
-    private sealed class StubHandler(Func<HttpRequestMessage, string> respond) : HttpMessageHandler
+    private sealed class StubHandler(Func<HttpRequestMessage, string> respond, string? metadata = null) : HttpMessageHandler
     {
         public List<Uri> Requests { get; } = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             // the client probes $metadata once for optional fields; these tests are about the data queries
-            if (request.RequestUri!.AbsolutePath.EndsWith("$metadata")) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            if (request.RequestUri!.AbsolutePath.EndsWith("$metadata")) return Task.FromResult(metadata is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(metadata, Encoding.UTF8, "application/xml") });
             Requests.Add(request.RequestUri!);
             var body = respond(request);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
         }
     }
 
-    private static (ODataMonitorClient Client, StubHandler Handler) Make(Func<HttpRequestMessage, string> respond)
+    private static (ODataMonitorClient Client, StubHandler Handler) Make(Func<HttpRequestMessage, string> respond, string? metadata = null)
     {
         var o = new CitrixOptions { Controllers = ["ddc.demo.local"] };
-        var h = new StubHandler(respond);
+        var h = new StubHandler(respond, metadata);
         return (new ODataMonitorClient(new HttpClient(h) { BaseAddress = ODataMonitorClient.BuildBaseAddress(o) }, o), h);
     }
 
@@ -253,6 +253,23 @@ public class ODataMonitorClientTests
         Assert.Equal(51, s.IcaRttMs);          // not the 0 of the newest row, not the older 300
         Assert.Equal(2000, s.BandwidthKbps);   // the newest row that has one
         Assert.Equal(DateTimeOffset.Parse("2026-10-29T09:28:00Z"), s.MeasuredAt);
+    }
+
+    [Fact]
+    public async Task The_latest_record_of_a_session_fills_what_the_samples_do_not_carry()
+    {
+        const string key = "22222222-2222-2222-2222-222222222222";
+        const string meta = """<Edmx><EntityType Name="SessionMetricsLatest"><Property Name="SessionKey" Type="Edm.Guid"/><Property Name="IcaRttMS" Type="Edm.Int32"/><Property Name="OutputBandwidthAvailable" Type="Edm.Int64"/><Property Name="ModifiedDate" Type="Edm.DateTimeOffset"/></EntityType></Edmx>""";
+        var (c, _) = Make(r => r.RequestUri!.AbsolutePath.EndsWith("/Users") ? """{"value":[{"Id":4320}]}"""
+            : r.RequestUri.AbsolutePath.EndsWith("/SessionMetricsLatest")
+                ? """{"value":[{"SessionKey":"@KEY@","IcaRttMS":0,"OutputBandwidthAvailable":84502024,"ModifiedDate":"2026-10-29T09:31:00Z"}]}""".Replace("@KEY@", key)
+                : """{"value":[{"SessionKey":"@KEY@","SessionMetrics":[{"CollectedDate":"2026-10-29T09:30:00Z","IcaRttMS":0}]}]}""".Replace("@KEY@", key), meta);
+
+        var s = Assert.Single(await c.GetLiveAsync(Sid, default));
+
+        Assert.Null(s.IcaRttMs);                    // 0 stays "not measured"
+        Assert.Equal(84502, s.BandwidthKbps);
+        Assert.Equal(DateTimeOffset.Parse("2026-10-29T09:31:00Z"), s.MeasuredAt);
     }
 
     [Fact]
@@ -766,6 +783,9 @@ public class ControllerWorkerTests
         Assert.Contains(s.Counters, c => c.Name == "Output Session Bandwidth" && c.Value == 1840.5);
         Assert.Contains(s.Printers, p => p.Default);
         Assert.Single(s.Drives);
+        var measured = Assert.Single((await pool.HdxAsync("S-1-5-21-1-1-1-1001", "101", default, liveOnly: true)).Sessions);
+        Assert.Equal(31, Assert.Single(measured.Counters).Value);
+        Assert.Empty(measured.Printers);
         await Assert.ThrowsAnyAsync<Exception>(() => pool.HdxAsync("S-1-5-21-1-1-1-2002", "101", default));
     }
 

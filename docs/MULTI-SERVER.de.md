@@ -2,6 +2,8 @@
 
 [English](MULTI-SERVER.md)
 
+> **Preview.** Verhalten und Einzelheiten können sich noch in einem Minor-Release ändern.
+
 Ein SSS-Server vor einem Delivery Controller ist die getestete Basis. Diese Seite zeigt, was sich bei größeren Umgebungen ändert.
 Das Verhalten mit mehreren Controllern und Servern ist umgesetzt und durch Unit-Tests abgedeckt, wurde aber **noch nicht auf einer echten Umgebung mit mehreren Controllern oder Webservern geprüft**.
 

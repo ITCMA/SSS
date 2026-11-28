@@ -74,11 +74,30 @@ foreach ($pr in $Principal) {
 Step 'Preparing WinRM'
 if ($PSCmdlet.ShouldProcess('WinRM', 'Enable-PSRemoting')) { Enable-PSRemoting -SkipNetworkProfileCheck -Force | Out-Null; Ok 'WinRM enabled (TCP 5985)' }
 
-$work = Join-Path $env:ProgramData "SSS\jea-$ConfigurationName"
+# Everything the endpoint is built from is written below Program Files, where only administrators can write. (Below ProgramData every user of a
+# multi-user VDA may create files and folders, so a prepared folder there could be used to slip code into the endpoint.)
+$work = Join-Path $env:ProgramFiles "SSS\jea-$ConfigurationName"
 $moduleDir = Join-Path $work "Modules\SssProcesses"
 $capDir = Join-Path $moduleDir 'RoleCapabilities'
 if ($PSCmdlet.ShouldProcess($work, 'Write role capability and session configuration')) {
-    New-Item -ItemType Directory -Force -Path $capDir, $TranscriptDirectory | Out-Null
+    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $capDir | Out-Null
+    # the transcripts: administrators and the system only, and not a link prepared by somebody else. The default folder lies below
+    # ProgramData, so its parent C:\ProgramData\SSS is taken over as well (its owner could otherwise replace the folder).
+    $protect = @($TranscriptDirectory)
+    $dataRoot = Join-Path $env:ProgramData 'SSS'
+    if ($TranscriptDirectory.StartsWith($dataRoot + '\', [System.StringComparison]::OrdinalIgnoreCase)) { $protect = @($dataRoot, $TranscriptDirectory) }
+    foreach ($dir in $protect) {
+        $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { throw "'$dir' is a link to another folder. Check who created it, remove it and run this script again." }
+        if (-not $item) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        $steps = @(@('/setowner', '*S-1-5-32-544'), @('/reset'), @('/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F'))
+        foreach ($step in $steps) {
+            & icacls $dir @step | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Could not protect '$dir' (icacls $($step -join ' '), exit code $LASTEXITCODE)." }
+        }
+    }
+    Ok 'Transcript folder readable only by administrators and the system'
 
     # --- the two commands --------------------------------------------------------------------
     $functions = @(
@@ -167,7 +186,8 @@ if ($PSCmdlet.ShouldProcess($work, 'Write role capability and session configurat
         } },
         @{ Name = 'Get-SssHdx'; ScriptBlock = {
             [CmdletBinding()]
-            param([Parameter(Mandatory = $true)][ValidatePattern('^S-1-\d+(-\d+)+$')][string]$UserSid, [switch]$IdsOnly)
+            param([Parameter(Mandatory = $true)][ValidatePattern('^S-1-\d+(-\d+)+$')][string]$UserSid, [switch]$IdsOnly, [switch]$LiveOnly)
+            # -LiveOnly (repeated measurement): only latency, bandwidth and line speed of the user's sessions, no printers, drives or devices.
             # Read only: live HDX values of the sessions of the user. The performance counters of the set "ICA Session" (bandwidth per virtual channel,
             # latency, line speed), the printers the client created in the session, the drives mapped in it and the devices of the VDA. Every part is
             # tried on its own and fails quietly into Notes (with the reason), because counter names differ between VDA versions.
@@ -192,7 +212,7 @@ if ($PSCmdlet.ShouldProcess($work, 'Write role capability and session configurat
             }
             $multi = ($userSessions.Count -gt 1)
             $devices = @(); $deviceNotes = @(); $printerPool = @(); $logons = @()
-            if (-not $IdsOnly) {
+            if (-not $IdsOnly -and -not $LiveOnly) {
                 try { foreach ($g in @(& $take (Get-WmiObject -Class Win32_VideoController -ErrorAction Stop) 8)) {
                     $ram = if ($g.AdapterRAM) { ([math]::Round([double]$g.AdapterRAM / 1MB)).ToString() + ' MB' } else { '' }
                     $devices += [pscustomobject]@{ Kind = 'gpu'; Name = [string]$g.Name; Detail = (@($ram, [string]$g.DriverVersion, [string]$g.Status) | Where-Object { $_ }) -join ' / ' } } } catch { $deviceNotes += ('Graphics adapters: ' + (& $why $_)) }
@@ -200,7 +220,7 @@ if ($PSCmdlet.ShouldProcess($work, 'Write role capability and session configurat
                 else {
                     try { foreach ($a in @(& $take (Get-WmiObject -Class Win32_PnPEntity -Filter "PNPClass='AudioEndpoint'" -ErrorAction Stop) 12)) {
                         $devices += [pscustomobject]@{ Kind = 'audio'; Name = [string]$a.Name; Detail = [string]$a.Status } } } catch { $deviceNotes += ('Audio devices: ' + (& $why $_)) }
-                    try { foreach ($u in @(& $take @(Get-WmiObject -Class Win32_PnPEntity -Filter "PNPClass='USB'" -ErrorAction Stop | Where-Object { $_.Name -and $_.Name -notmatch 'Root Hub|Host Controller|Generic USB Hub' }) 20)) {
+                    try { foreach ($u in @(& $take @(Get-WmiObject -Class Win32_PnPEntity -Filter "PNPClass='USB'" -ErrorAction Stop | Where-Object { $_.Name -and $_.Name -notmatch 'Root.?Hub|Host.?Controller|Generic USB Hub' }) 20)) {
                         $devices += [pscustomobject]@{ Kind = 'usb'; Name = [string]$u.Name; Detail = [string]$u.Status } } } catch { $deviceNotes += ('USB devices: ' + (& $why $_)) }
                     try { foreach ($c in @(& $take @(Get-WmiObject -Class Win32_PnPEntity -Filter "Manufacturer LIKE '%Citrix%'" -ErrorAction Stop | Where-Object { (& $sessOf ([string]$_.Name)) -lt 0 }) 20)) {
                         $devices += [pscustomobject]@{ Kind = 'citrix'; Name = [string]$c.Name; Detail = [string]$c.Status } } } catch { }
@@ -218,6 +238,15 @@ if ($PSCmdlet.ShouldProcess($work, 'Write role capability and session configurat
                     $logons = @($logons | Sort-Object -Unique)
                 } catch { $deviceNotes += ('Logon sessions: ' + (& $why $_)) }
             }
+            # Citrix' own view of the sessions (WMI): the connection name (it names the counter instance) and the drives of the endpoint
+            $stations = @{}; $clientDrives = @()
+            if (-not $IdsOnly) {
+                try { foreach ($s in @(Get-WmiObject -Namespace 'root\citrix\hdx' -Class Citrix_Sessions -ErrorAction Stop)) { if ($s.StationName) { $stations[[int]$s.SessionID] = [string]$s.StationName } } } catch { }
+                try { foreach ($l in @(query.exe session 2>$null)) { if ($l -match '^.(ica-\S+#\d+)\s+(?:\S+\s+)?(\d+)\s' -and -not $stations.ContainsKey([int]$Matches[2])) { $stations[[int]$Matches[2]] = $Matches[1] } } } catch { }
+                if (-not $LiveOnly) { try { $clientDrives = @(Get-WmiObject -Namespace 'root\citrix\hdx' -Class Citrix_VirtualChannel_CDM_Enum -ErrorAction Stop) } catch { $deviceNotes += ('Client drives: ' + (& $why $_)) } }
+            }
+            # "ICA-CGP#1" (connection) and "ICA-CGP 1 (user)" (counter instance) are the same session; the number is not the session id
+            $norm = { param($t) (([string]$t -replace '\s*\(.*$', '') -replace '[^A-Za-z0-9]+', ' ').Trim().ToLowerInvariant() }
             foreach ($id in @($ids.Keys | Sort-Object)) {
                 $started = if ($ids[$id]) { ([datetime]$ids[$id]).ToUniversalTime().ToString('o') } else { $null }
                 if ($IdsOnly) { [pscustomobject]@{ SessionId = $id; Started = $started; Instance = $null; Counters = @(); Printers = @(); Drives = @(); Devices = @(); Notes = @() }; continue }
@@ -227,23 +256,38 @@ if ($PSCmdlet.ShouldProcess($work, 'Write role capability and session configurat
                     foreach ($n in 'ICA Session', 'Citrix ICA Session') { if (-not $set) { $set = Get-Counter -ListSet $n -ErrorAction SilentlyContinue } }
                     if (-not $set) { $notes += 'No performance counter set "ICA Session" on this VDA.' }
                     else {
-                        $names = @($set.PathsWithInstances | ForEach-Object { if ($_ -match '\(([^)]*)\)') { $Matches[1] } } | Sort-Object -Unique)
-                        $instance = @($names | Where-Object { $_ -match "(^|\D)$id(\D|$)" })[0]
+                        # the instance name may itself contain brackets: take everything between the first one after the set name and the last one
+                        $names = @($set.PathsWithInstances | ForEach-Object { if ($_ -match '\\[^\\(]+\((.*)\)\\[^\\]+$') { $Matches[1] } } | Sort-Object -Unique)
+                        $station = if ($stations.ContainsKey($id)) { & $norm $stations[$id] } else { '' }
+                        if ($station) { $instance = @($names | Where-Object { (& $norm $_) -eq $station })[0] }
+                        # without a connection name: the instance that carries the user's name, only when the user has one session here
+                        if (-not $instance -and $ids.Count -eq 1) {
+                            $short = $account.Split('\')[-1]
+                            $mine = @($names | Where-Object { $_ -match ('\((?:[^()]*\\)?' + [regex]::Escape($short) + '\)$') })
+                            if ($mine.Count -eq 1) { $instance = $mine[0] }
+                        }
                         if (-not $instance) { $notes += ('No counter instance for session ' + $id + ' (' + $names.Count + ' instances on the VDA).') }
                         else {
-                            $paths = @(& $take @($set.PathsWithInstances | Where-Object { $_ -like "*($instance)*" }) 90)
+                            $paths = @(& $take @($set.PathsWithInstances | Where-Object { $_.Contains("($instance)") -and ((-not $LiveOnly) -or $_ -match 'Latency - |\\(Input|Output) Session (Bandwidth|Line Speed)$') }) 120)
                             foreach ($s in @((Get-Counter -Counter $paths -ErrorAction SilentlyContinue).CounterSamples)) {
                                 $counters += [pscustomobject]@{ Name = $s.Path.Substring($s.Path.LastIndexOf('\') + 1); Value = [math]::Round([double]$s.CookedValue, 1) }
                             }
                         }
                     }
                 } catch { $notes += ('Counters: ' + (& $why $_)) }
+                if ($LiveOnly) { [pscustomobject]@{ SessionId = $id; Started = $started; Instance = $instance; Counters = $counters; Printers = @(); Drives = @(); Devices = @(); Notes = $notes }; continue }
                 $seen = @{}
                 foreach ($p in $printerPool) {
                     if ((& $sessOf $p.Name) -eq $id -and -not $seen.ContainsKey($p.Name)) { $seen[$p.Name] = $true; $printers += $p }
                 }
                 $printers = @(& $take $printers 30)
-                # the drives mapped in this session (client drives are \\Client\C$ ...): the logon sessions of the user whose processes run in it
+                # drives of the endpoint of this session, as "client|name on the client|type|label"
+                foreach ($c in $clientDrives) {
+                    if ([int]$c.SessionID -eq $id -and $c.IsPresent -ne $false -and $c.Component_NameOnClient -and $drives.Count -lt 40) {
+                        $drives += ('client|' + ((@($c.Component_NameOnClient, $c.Component_DriveType, $c.Component_VolumeLabel) | ForEach-Object { ([string]$_) -replace '\|', ' ' }) -join '|'))
+                    }
+                }
+                # the network drives mapped in this session: the logon sessions of the user whose processes run in it
                 $inSession = 0
                 try {
                     foreach ($logonId in $logons) {
@@ -401,6 +445,8 @@ if ($PSCmdlet.ShouldProcess($work, 'Write role capability and session configurat
                     if ($rel) { $parts = $rel.Split('\') }
                     try {
                         $di = New-Object System.IO.DirectoryInfo($dir)
+                        # looked at again right before reading: a folder swapped for a link in the meantime is not followed
+                        if ($rel -and ($di.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { continue }
                         foreach ($f in $di.EnumerateFiles()) {
                             $len = [int64]$f.Length
                             $total += $len
@@ -457,7 +503,7 @@ if ($PSCmdlet.ShouldProcess($work, 'Write role capability and session configurat
             if (-not $p) { return 'not-found' }
             if ($p.UserName -ne $account) { return 'not-owned' }
             if ($protected -contains $p.ProcessName.ToLowerInvariant()) { return 'protected' }
-            if ($Force) { Stop-Process -Id $ProcessId -Force; return 'killed' }
+            if ($Force) { Stop-Process -InputObject $p -Force; return 'killed' }   # the checked process, not whatever has the number by now
             if ($p.MainWindowHandle -eq 0) { return 'no-window' }
             if ($p.CloseMainWindow()) { return 'closed' }
             return 'not-closed'
@@ -486,11 +532,6 @@ if ($PSCmdlet.ShouldProcess($work, 'Write role capability and session configurat
     if (Get-PSSessionConfiguration -Name $ConfigurationName -ErrorAction SilentlyContinue) { Unregister-PSSessionConfiguration -Name $ConfigurationName -Force }
     Register-PSSessionConfiguration -Name $ConfigurationName -Path $pssc -Force | Out-Null
     Ok "Endpoint '$ConfigurationName' registered for $($Principal -join ', ')"
-    # Transcripts show process names and paths: only administrators and the system may read them
-    try {
-        & icacls $TranscriptDirectory /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
-        if ($LASTEXITCODE -eq 0) { Ok 'Transcript folder readable only by administrators and the system' }
-    } catch { Write-Host "    WARNING: could not restrict the transcript folder: $($_.Exception.Message)" -ForegroundColor Yellow }
     foreach ($pr in $Principal) {
         if ($pr -notmatch '\$$') { Write-Host "    NOTE: '$pr' looks like a person's account. Keep it only for testing and run the script again without it afterwards." -ForegroundColor Yellow }
     }

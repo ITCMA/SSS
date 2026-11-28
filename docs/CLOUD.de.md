@@ -2,6 +2,8 @@
 
 [English](CLOUD.md)
 
+> **Preview.** Nicht Teil der Stabilitätszusage von 1.0, auch die Schlüssel `Sss:Citrix:Cloud` nicht.
+
 SSS kann statt eines lokalen Delivery Controllers eine **Citrix-Cloud**-Umgebung lesen. Dieser erste Schritt ist **nur lesend** und **noch nicht gegen einen echten Mandanten getestet** (er folgt der dokumentierten Citrix-Cloud-API; bitte melde, was du siehst).
 
 | Funktioniert | Funktioniert (noch) nicht |
@@ -22,7 +24,7 @@ Die Knöpfe zum Abmelden und für Nachrichten sind ausgeblendet, ein Hinweis nen
 ```
 
 3. Das Secret über die Umgebung des Anwendungspools geben, nicht über eine Datei im Repository: `Sss__Citrix__Cloud__ClientSecret`. Die Status-Seite und die wirksame Konfiguration maskieren es.
-4. `Region` ist `eu` (api-eu.cloud.com), `us` (api.cloud.com), `ap-s` (api-ap-s.cloud.com) oder `jp` (api.citrixcloud.jp). Der IIS-Server braucht nur ausgehendes HTTPS zu diesem Host.
+4. `Region` ist `eu` (api-eu.cloud.com), `us` (api.cloud.com), `ap-s` (api-ap-s.cloud.com) oder `jp` (api.citrixcloud.jp). Der IIS-Server braucht nur ausgehendes HTTPS zu diesem Host. `ApiBase` (eine `https://`-Adresse) ersetzt die aus der Region abgeleitete Adresse; gedacht für Tests, normalerweise nicht setzen.
 
 Mit `Enabled` werden `Controllers`, `Discovery` und `Monitor:BaseUrl` ignoriert und die Prozess-Funktionen abgeschaltet. Es wird kein PowerShell-Worker gestartet.
 
