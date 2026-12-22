@@ -993,7 +993,7 @@ function renderMachines() {
       cell(t('colState'), el('span', { class: cls, text: `${sym} ${t(key)}` })),
       cell(t('insLoad'), m.loadIndex == null ? '' : el('span', {}, `${m.loadIndex} `, shareBar(m.loadIndex, 10000, m.health === 'crit' || m.health === 'warn'))),
       cell(t('colSessions'), m.sessions == null ? '' : String(m.sessions)),
-      cell(t('insUptime'), m.uptimeDays == null ? '' : t('insDays', { n: m.uptimeDays })),
+      cell(t('insUptime'), m.uptimeDays == null ? '' : daysText(m.uptimeDays)),
       cell(t('insScore'), scoreCell(m.score)), cell(t('colAction'), go));
   }));
   $('ins-machines').hidden = list.length === 0;
@@ -1086,6 +1086,8 @@ function renderStripRows(grid, rows) {
   }
 }
 
+const daysText = (n) => (n < 1 ? t('insDaysUnderOne') : n === 1 ? t('insDayOne') : t('insDays', { n }));
+
 // One machine on one page: state, load, the strip, crashes and failures there, what changed, and the sessions running on it.
 async function openMachine(name) {
   const dlg = $('machine-dlg'), body = $('machine-body');
@@ -1098,7 +1100,7 @@ async function openMachine(name) {
   const d = await r.json(), row = d.row, fmt = (iso) => (iso ? fmtTime(iso) : '–');
   const [sym, cls, key] = MHEALTH[row.health] ?? MHEALTH.off;
   $('machine-sub').replaceChildren(el('span', { class: cls, text: `${sym} ${t(key)}` }), ` · ${row.group || '?'}${row.score == null ? '' : ` · ${t('insScore')} ${row.score}/100`}`);
-  const facts = [[t('colSessions'), row.sessions ?? 0], [t('insLoad'), row.loadIndex ?? '–'], [t('insUptime'), row.uptimeDays == null ? '–' : t('insDays', { n: row.uptimeDays })],
+  const facts = [[t('colSessions'), row.sessions ?? 0], [t('insLoad'), row.loadIndex ?? '–'], [t('insUptime'), row.uptimeDays == null ? '–' : daysText(row.uptimeDays)],
     d.info ? [t('envColAgent'), d.info.agentVersion] : null, d.info ? [t('envColOs'), d.info.os] : null, d.info?.registrationChanged ? [t('machRegChanged'), fmt(d.info.registrationChanged)] : null,
     d.usage ? [t('insCpu'), `${d.usage.cpu} % / ${d.usage.peakCpu} %`] : null, d.usage ? [t('insMem'), `${d.usage.memory} % / ${d.usage.peakMemory} %`] : null].filter(Boolean);
   const sect = (title, ...kids) => el('section', { class: 'group' }, el('h3', { text: title }), ...kids);
@@ -1574,8 +1576,8 @@ function chart(title, series, opts = {}) {
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': title });
   const label = (txt, x, y, anchor) => { const e = svgEl('text', { x, y, 'text-anchor': anchor }); e.textContent = txt; return e; };
   const num = new Intl.NumberFormat(state.lang, { notation: 'compact', maximumFractionDigits: 1 });
-  const multiDay = x1 - x0 > 20 * 3600000;
-  const tf = new Intl.DateTimeFormat(state.lang, multiDay ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
+  const multiDay = x1 - x0 > 20 * 3600000, short = x1 - x0 < 2 * 60000;   // a live curve that just started: minutes alone would repeat
+  const tf = new Intl.DateTimeFormat(state.lang, multiDay ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit', ...(short ? { second: '2-digit' } : {}) });
   const full = new Intl.DateTimeFormat(state.lang, { dateStyle: 'short', timeStyle: 'medium' });
   const val = new Intl.NumberFormat(state.lang, { maximumFractionDigits: 1 });
 
@@ -1585,13 +1587,17 @@ function chart(title, series, opts = {}) {
     const y = sy((yMax / parts) * i);
     svg.append(svgEl('line', { class: i === 0 ? 'axis' : 'grid', x1: L, y1: y, x2: W - R, y2: y }), label(num.format((yMax / parts) * i), L - 4, y + 4, 'end'));
   }
-  const ticks = timeTicks(x0, x1, 5);
-  ticks.forEach((x, i) => {
+  const ticks = short ? [] : timeTicks(x0, x1, 5);
+  let labelEnd = -Infinity;   // a time that would run into the one before keeps its grid line but not its text
+  ticks.forEach((x) => {
     svg.append(svgEl('line', { class: 'grid', x1: sx(x), y1: T, x2: sx(x), y2: H - B }));
     const anchor = sx(x) < L + 22 ? 'start' : sx(x) > W - R - 22 ? 'end' : 'middle';
-    svg.append(label(tf.format(x), sx(x), H - 7, anchor));
+    const text = tf.format(x), width = text.length * 5.8, from = sx(x) - (anchor === 'start' ? 0 : anchor === 'end' ? width : width / 2);
+    if (from < labelEnd + 4) return;
+    labelEnd = from + width;
+    svg.append(label(text, sx(x), H - 7, anchor));
   });
-  if (!ticks.length) svg.append(label(tf.format(x0), L, H - 7, 'start'), label(tf.format(x1), W - R, H - 7, 'end'));
+  if (!ticks.length) svg.append(label(tf.format(x0), L, H - 7, 'start'), ...(x1 > x0 ? [label(tf.format(x1), W - R, H - 7, 'end')] : []));
 
   for (const r of refs) {
     svg.append(svgEl('line', { class: `ref ${r.cls}`, x1: L, y1: sy(r.y), x2: W - R, y2: sy(r.y) }));
@@ -1616,7 +1622,7 @@ function chart(title, series, opts = {}) {
   const hit = svgEl('rect', { class: 'hit', x: L, y: T, width: W - L - R, height: H - T - B });
   svg.append(cross, ...dots, hit);
   const tip = el('div', { class: 'tip', hidden: '' });
-  const stat = series.length === 1 ? series[0].points.map((p) => p[1]) : null;
+  const stat = series.length === 1 && series[0].points.length > 1 ? series[0].points.map((p) => p[1]) : null;   // one sample has no minimum or average
   const stats = stat && el('p', { class: 'muted stats', text: t('chartStats', { min: val.format(Math.min(...stat)), avg: val.format(stat.reduce((a, b) => a + b, 0) / stat.length), max: val.format(Math.max(...stat)), n: stat.length }) });
   const fig = el('figure', { class: 'chart' }, el('h3', { text: title }), svg, legend, stats, tip);
   const hide = () => { cross.setAttribute('visibility', 'hidden'); dots.forEach((d) => d.setAttribute('visibility', 'hidden')); tip.hidden = true; };
@@ -2455,6 +2461,7 @@ function setStatus(msg, err = false) {
 }
 
 async function load() {
+  const seq = state.loadSeq = (state.loadSeq ?? 0) + 1;   // a late answer must not replace what was asked for afterwards
   try {
     if (state.view === 'hdlist') { await loadHdList(); return; }
     if (state.view === 'sys') { await loadSys(); return; }
@@ -2466,11 +2473,14 @@ async function load() {
       ? `api/helpdesk/sessions?sid=${encodeURIComponent(state.target.sid)}&range=${encodeURIComponent(state.range)}`
       : `api/sessions?range=${encodeURIComponent(state.range)}`;
     const r = await fetch(url, { credentials: 'same-origin' });
+    if (seq !== state.loadSeq) return;
     if (r.status === 503) { setStatus(t('unavailable'), true); return; }
     if (r.status === 429) { setStatus(t('rateLimited'), true); return; }
     if (r.status === 403 && state.view === 'hduser') { state.helpdesk = false; showView('mine'); return; }
     if (!r.ok) throw new Error(String(r.status));
-    state.data = await r.json();
+    const data = await r.json();
+    if (seq !== state.loadSeq) return;
+    state.data = data;
     render();
     fillFromVda();
     if (state.afterOpen && state.view === 'hduser') {
@@ -2483,7 +2493,7 @@ async function load() {
     else if (w.includes('quality-unavailable')) setStatus(t('warnQuality'), true);
     else if ($('status').classList.contains('err')) setStatus('');
   } catch {
-    setStatus(t('error'), true);
+    if (seq === state.loadSeq) setStatus(t('error'), true);
   }
 }
 

@@ -147,6 +147,10 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,63}$")] private static partial Regex FieldRegex();
     [GeneratedRegex(@"^[\p{L}\p{N} ._@-]{2,64}$")] private static partial Regex SearchRegex();
 
+    // The OData service refuses a query whose filter has too many parts ("node count limit", 400): a farm answered 20 "Id eq" terms and refused 30.
+    // Every filter that lists values therefore asks in groups of this size.
+    internal const int FilterTerms = 15;
+
     // Field names from the configuration are placed into the query ($orderby), so they must be plain identifiers.
     private readonly bool _configChecked = CheckConfig(options);
 
@@ -340,12 +344,11 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
     {
         var keys = sessionKeys.Where(k => Guid.TryParse(k, out _)).Select(k => Guid.Parse(k).ToString("D")).Distinct().Take(600).ToList();
         var result = new List<MonitorSession>();
-        try
+        foreach (var batch in keys.Chunk(FilterTerms))
         {
-            foreach (var batch in keys.Chunk(25))
-                result.AddRange(await PagedAsync($"Sessions?$filter={Esc(string.Join(" or ", batch.Select(k => $"SessionKey eq {k}")))}&$expand={Esc(await ExpandAsync(ct))}", ct));
+            try { result.AddRange(await PagedAsync($"Sessions?$filter={Esc(string.Join(" or ", batch.Select(k => $"SessionKey eq {k}")))}&$expand={Esc(await ExpandAsync(ct))}", ct)); }
+            catch (ProviderUnavailableException) { /* names are optional */ }
         }
-        catch (ProviderUnavailableException) { /* names are optional */ }
         return result;
     }
 
@@ -366,12 +369,12 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
     public async Task<IReadOnlyDictionary<long, MonitorUser>> GetUsersByIdAsync(IEnumerable<long> ids, CancellationToken ct)
     {
         var result = new Dictionary<long, MonitorUser>();
-        // in chunks: one request holds at most 40 ids, and up to 600 users are resolved (the map and the lists show every live session)
+        // in groups (see FilterTerms), and up to 600 users are resolved (the map and the lists show every live session)
         var list = ids.Distinct().Take(600).ToList();
         if (list.Count == 0) return result;
         try
         {
-            foreach (var chunk in list.Chunk(40))
+            foreach (var chunk in list.Chunk(FilterTerms))
             {
                 IReadOnlyList<JsonElement> rows;
                 try { rows = await PagedJsonAsync($"Users?$filter={Esc(string.Join(" or ", chunk.Select(i => $"Id eq {i.ToString(CultureInfo.InvariantCulture)}")))}&$select=Id,Sid,UserName,Upn,Domain&$top=60", ct); }
@@ -400,7 +403,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         try
         {
             if (!(await MetaAsync(ct)).ContainsKey(recordSet)) return counts;
-            foreach (var batch in keys.Chunk(25))
+            foreach (var batch in keys.Chunk(FilterTerms))
                 foreach (var r in await PagedJsonAsync($"{recordSet}?$filter={Esc(string.Join(" or ", batch.Select(k => $"SessionKey eq {k}")))}&$select=SessionKey&$top=500", ct))
                     if (Str(r, "SessionKey") is { } key) counts[key] = counts.GetValueOrDefault(key) + 1;
         }
@@ -420,9 +423,12 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
             }
             catch (ProviderUnavailableException) { /* the group is then shown by its id */ }
 
-            int? Int(JsonElement r, string n) => TryGet(r, n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var x) ? x : null;
-            return (await PagedJsonAsync("Machines?$top=500", ct)).Select(r => new MachineInfo(
-                Short(Str(r, "DnsName") ?? Str(r, "HostedMachineName") ?? Str(r, "Name")) ?? (Str(r, "Id") is { Length: >= 8 } mid ? $"({mid[..8]})" : "?"), Str(r, "DesktopGroupId") is { } dg ? groups.GetValueOrDefault(dg) ?? dg : "",
+            static int? Int(JsonElement r, string n) => TryGet(r, n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var x) ? x : null;
+            // the Monitor keeps records that stand for no machine any more: deleted ones (LifecycleState 1), placeholders (3) and records without any name
+            static string? NameOf(JsonElement r) => Short(Str(r, "DnsName") ?? Str(r, "HostedMachineName") ?? Str(r, "Name"));
+            return (await PagedJsonAsync("Machines?$top=500", ct))
+                .Where(r => Int(r, "LifecycleState") is not (1 or 3) && !string.IsNullOrWhiteSpace(NameOf(r)))
+                .Select(r => new MachineInfo(NameOf(r)!, Str(r, "DesktopGroupId") is { } dg ? groups.GetValueOrDefault(dg) ?? dg : "",
                 Short(Str(r, "AgentVersion")) ?? "?", Short(Str(r, "OSType")) ?? "?", Int(r, "CurrentRegistrationState"), Int(r, "CurrentPowerState"),
                 TryGet(r, "IsInMaintenanceMode", out var m) && m.ValueKind == JsonValueKind.True, Int(r, "CurrentSessionCount"),
                 Date(r, "RegistrationStateChangeDate"), TryGet(r, "FaultState", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetRawText() : null, Str(r, "Id"), Date(r, "PoweredOnDate"))).ToList();
@@ -857,6 +863,11 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         {
             try
             {
+                if (id == "applications")
+                {
+                    if (await ApplicationRowsAsync(key, ct) is { Count: > 0 } apps) tables.Add(new DetailTable(id, apps));
+                    continue;
+                }
                 using var part = await GetJsonAsync($"{set}?$filter={Esc($"SessionKey eq {key}")}&$top=50", ct);
                 var rows = new List<IReadOnlyList<DetailItem>>();
                 if (part.RootElement.TryGetProperty("value", out var pv) && pv.ValueKind == JsonValueKind.Array)
@@ -865,7 +876,6 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
                         if (id == "connections") connectionRecords.Add(LogonWaterfallBuilder.Flatten(r));
                         rows.Add(Props(r).Select(p => Format(p.Name, p.Value)).OfType<DetailItem>().ToList());
                     }
-                if (id == "applications") rows = await WithApplicationNamesAsync(rows, ct);
                 if (rows.Count > 0) tables.Add(new DetailTable(id, rows));
             }
             catch (ProviderUnavailableException) { unavailable.Add(id); }
@@ -903,22 +913,27 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
 
     [GeneratedRegex(@"^[\p{L}\p{N} ._-]{1,80}$")] private static partial Regex PopRegex();
 
-    // The application records name the application only by its id: put the published name in front.
-    private async Task<List<IReadOnlyList<DetailItem>>> WithApplicationNamesAsync(List<IReadOnlyList<DetailItem>> rows, CancellationToken ct)
+    // The published applications opened in the session, newest first. The record names its application only by an id, so the application is
+    // read along with it; a site that refuses that still gets the times.
+    private async Task<List<IReadOnlyList<DetailItem>>> ApplicationRowsAsync(string key, CancellationToken ct)
     {
-        var ids = rows.Select(r => r.FirstOrDefault(i => i.Key == "ApplicationId")?.Value).Where(v => v is not null && long.TryParse(v, out _)).Distinct().Take(40).ToList();
-        if (ids.Count == 0) return rows;
-        try
-        {
-            using var doc = await GetJsonAsync($"Applications?$filter={Esc(string.Join(" or ", ids.Select(i => $"Id eq {i}")))}&$top=40", ct);
-            var names = new Dictionary<string, string>();
-            if (doc.RootElement.TryGetProperty("value", out var arr) && arr.ValueKind == JsonValueKind.Array)
-                foreach (var a in arr.EnumerateArray())
-                    if (TryGet(a, "Id", out var id) && (Str(a, "PublishedName") ?? Str(a, "Name")) is { Length: > 0 } n) names[id.ToString()] = Short(n)!;
-            return rows.Select(r => r.FirstOrDefault(i => i.Key == "ApplicationId")?.Value is { } aid && names.TryGetValue(aid, out var n)
-                ? (IReadOnlyList<DetailItem>)[new DetailItem("Application", n), .. r] : r).ToList();
-        }
-        catch (ProviderUnavailableException) { return rows; }
+        var plain = $"ApplicationInstances?$filter={Esc($"SessionKey eq {key}")}&$top=100";
+        JsonDocument doc;
+        try { doc = await GetJsonAsync($"{plain}&$expand=Application&$orderby=StartDate%20desc", ct); }
+        catch (ProviderUnavailableException) { doc = await GetJsonAsync(plain, ct); }
+        using var _doc = doc;
+        var rows = new List<(DateTimeOffset? Start, IReadOnlyList<DetailItem> Row)>();
+        if (doc.RootElement.TryGetProperty("value", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            foreach (var r in arr.EnumerateArray())
+            {
+                var row = new List<DetailItem>();
+                if (TryGet(r, "Application", out var app) && app.ValueKind == JsonValueKind.Object && (Str(app, "PublishedName") ?? Str(app, "Name")) is { Length: > 0 } name)
+                    row.Add(new DetailItem("Application", Short(name)!));
+                foreach (var column in new[] { "StartDate", "EndDate" })
+                    if (TryGet(r, column, out var v) && Format(column, v) is { } item) row.Add(item);
+                if (row.Count > 0) rows.Add((Date(r, "StartDate"), row));
+            }
+        return rows.OrderByDescending(x => x.Start).Select(x => x.Row).ToList();
     }
 
     private async Task<JsonElement?> FirstRowAsync(string set, string filter, CancellationToken ct)
@@ -1070,10 +1085,10 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
                 : [];
             if (rows.Count >= 2)
             {
-                var filter = string.Join(" or ", rows.Select(x => $"SessionKey eq {Guid.Parse(x.Key!):D}"));
-                using var conns = await GetJsonAsync($"Connections?$filter={Esc(filter)}&$top=300", ct);
-                var perSession = conns.RootElement.TryGetProperty("value", out var cv) && cv.ValueKind == JsonValueKind.Array
-                    ? cv.EnumerateArray().Select(e => (Key: Str(e, "SessionKey") ?? "", Rec: LogonWaterfallBuilder.Flatten(e))).GroupBy(x => x.Key).ToList() : [];
+                var connections = new List<JsonElement>();
+                foreach (var batch in rows.Chunk(FilterTerms))
+                    connections.AddRange(await PagedJsonAsync($"Connections?$filter={Esc(string.Join(" or ", batch.Select(x => $"SessionKey eq {Guid.Parse(x.Key!):D}")))}&$top=150", ct));
+                var perSession = connections.Select(e => (Key: Str(e, "SessionKey") ?? "", Rec: LogonWaterfallBuilder.Flatten(e))).GroupBy(x => x.Key).ToList();
                 var waterfalls = perSession.Select(g => LogonWaterfallBuilder.Build(g.Select(x => x.Rec), rows.FirstOrDefault(r => r.Key!.Equals(g.Key, StringComparison.OrdinalIgnoreCase)).Logon)).OfType<LogonWaterfall>().ToList();
                 result = LogonWaterfallBuilder.AverageSteps(waterfalls);
             }
@@ -1123,10 +1138,13 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
             string Literal(string id) => Guid.TryParse(id, out var g) ? g.ToString("D") : long.TryParse(id, out _) ? id : $"'{id.Replace("'", "''")}'";
             if (best.Count > 0 && best.All(kv => kv.Key.Length <= 80))
             {
-                using var doc = await GetJsonAsync($"HistoricalApplicationLaunches?$filter={Esc(string.Join(" or ", best.Select(kv => $"AppId eq {Literal(kv.Key)}")))}&$select=AppId,ProcessName&$top=400", ct);
-                if (doc.RootElement.TryGetProperty("value", out var arr) && arr.ValueKind == JsonValueKind.Array)
-                    foreach (var r in arr.EnumerateArray())
-                        if (TryGet(r, "AppId", out var a) && Str(r, "ProcessName") is { Length: > 0 } pn) processes.TryAdd(a.ToString(), pn);
+                foreach (var batch in best.Chunk(FilterTerms))
+                {
+                    using var doc = await GetJsonAsync($"HistoricalApplicationLaunches?$filter={Esc(string.Join(" or ", batch.Select(kv => $"AppId eq {Literal(kv.Key)}")))}&$select=AppId,ProcessName&$top=400", ct);
+                    if (doc.RootElement.TryGetProperty("value", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                        foreach (var r in arr.EnumerateArray())
+                            if (TryGet(r, "AppId", out var a) && Str(r, "ProcessName") is { Length: > 0 } pn) processes.TryAdd(a.ToString(), pn);
+                }
             }
         }
         catch (ProviderUnavailableException) { /* the shortened names are shown alone */ }

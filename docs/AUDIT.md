@@ -47,7 +47,7 @@ Actions: `logoff:*`, `helpdesk-logoff:*`, `helpdesk-message`, `helpdesk:search`,
 
 ## Integrity
 
-Each line contains the SHA-256 of the previous line's chain value and its own text. A changed, removed or inserted line in the middle of a file breaks the chain. The Audit tab (**Check integrity**) verifies the local files of the server you are connected to. Two worker processes of an IIS recycle write one after the other (the file is opened exclusively), so the chain stays intact.
+Each line contains the SHA-256 of the previous line's chain value and its own text. A changed, removed or inserted line in the middle of a file breaks the chain. The Audit tab (**Check integrity**) verifies the local files of the server you are connected to. Two worker processes of an IIS recycle write one after the other (one writer at a time), so the chain stays intact. SSS can write while a file is read; a tool of your own that reads these files must open them shared for writing (`Get-Content` does), otherwise writing fails after two seconds.
 
 Limits: removing the *last* lines of a file is not detectable from the file alone. That is what the central copy is for: a destination the web server may only append to (UNC folder with *append only* rights, SIEM) keeps the evidence. Give the app pool identity no right to delete in the central folder.
 

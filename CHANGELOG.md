@@ -2,6 +2,27 @@
 
 All notable changes to SSS. The project follows [Semantic Versioning](docs/COMPATIBILITY.md); versions below 1.0.0 could change configuration keys between minor versions, and every such change is listed here.
 
+## 1.0.1 - 2026-12-22
+
+Fixes found on a real farm after 1.0.0 and in a review of the whole code. Only the SSS server needs the update; the VDA script is unchanged.
+
+### Fixed
+- Names of users: with more than about 25 users, Insights, map and lists showed `#` and a number instead of names. The Monitor refuses long filters; SSS now asks in small groups. The same applied to session details of the record lists, connection and reconnect counts and the logon comparison of a user.
+- Session details, table of the published applications: it showed only times. The application is now read along with each start and named; the newest start comes first.
+- Machines: records the Monitor keeps for machines that no longer exist (deleted, placeholders, without a name) are no longer listed; opening such an entry failed.
+- Live curves of a few minutes show seconds on the time axis; no statistics line for a single sample.
+- The diagnosis says that a missing latency is measured on the VDA. "Running since" reads correctly for less than two days.
+- [Data sources](docs/DATA-SOURCES.md#no-latency-in-the-monitor): how to check why the Monitor has no latency.
+
+### Security and robustness
+- Audit: reading a log file (Audit tab, integrity check, forwarding) no longer makes writing fail; a long read could cost the record of an action.
+- Requests to the API started by a foreign website are refused (they could not read anything, but showed up in the audit trail under the name of the person).
+- `install.ps1` refuses an install folder that is not empty and holds no SSS installation; before, the files in it were deleted.
+- Backups of the configuration (`sss.config.json.bak-…`) are no longer readable by every local user and are not copied to the previous version.
+- `/healthz` and `/metrics`: the rate limit counts per caller address.
+- A user name with an apostrophe no longer makes the crash list of Insights fail.
+- A late answer no longer shows the sessions of the previously opened user.
+
 ## 1.0.0 - 2026-11-28
 
 First stable release. What stays stable and what is preview or internal: [versioning and compatibility](docs/COMPATIBILITY.md). **After the update run `Install-SssJea.ps1` again on every VDA** and `Register-SssShadow.ps1` on helpdesk PCs.

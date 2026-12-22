@@ -407,13 +407,21 @@ public sealed class InsightsService(SssOptions options, IMonitorClient? monitor,
             var found = new Dictionary<string, MonitorUser>(StringComparer.OrdinalIgnoreCase);
             foreach (var name in launches.Select(l => l.User).Distinct(StringComparer.OrdinalIgnoreCase).Take(20))
             {
-                var hit = (await m.FindUsersAsync(name.Contains('\\') ? name[(name.IndexOf('\\') + 1)..] : name, 5, ct)).FirstOrDefault(u => u.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-                found[name] = hit ?? new MonitorUser(name, "");
+                found[name] = await LaunchUserAsync(m, name, ct);
             }
             fallback = r => LaunchOf(r, launches) is { } l && found.TryGetValue(l.User, out var u) ? u : null;
         }
         var rows = Rows(records, sessions, users, machines, fallback);
         return new RecordsView(now, hours, kind, Summarize(rows), rows.Take(300).ToList(), false, machines.Count);
+    }
+
+    /// <summary>The account of a launch user, found by name. A name the search does not take (an apostrophe, one character) stays without SID.</summary>
+    public static async Task<MonitorUser> LaunchUserAsync(IMonitorClient m, string name, CancellationToken ct)
+    {
+        IReadOnlyList<MonitorUser> hits = [];
+        try { hits = await m.FindUsersAsync(name[(name.IndexOf('\\') + 1)..], 5, ct); }
+        catch (ArgumentException) { }
+        return hits.FirstOrDefault(u => u.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ?? new MonitorUser(name, "");
     }
 
     /// <summary>The session of a record: by its session key; without a usable key (or when the Monitor no longer lists the session) the one session that ran

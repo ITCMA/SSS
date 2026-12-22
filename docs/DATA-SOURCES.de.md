@@ -86,6 +86,16 @@ Jeder solche Wert ist mit *live* gekennzeichnet. Ein Wert des Monitors wird nie 
 
 Für die Kurzform der Abfrage das aktuelle `Install-SssJea.ps1` auf den VDAs ausführen; ein früher eingerichteter Endpunkt antwortet mit der vollen, langsameren Form.
 
+## Keine Latenz im Monitor
+
+Die ICA-Round-Trip-Zeit misst auf dem VDA der Dienst **Citrix End User Experience Monitoring** (`Citrix EUEM`) und gibt sie an den Monitor weiter. Hat der Monitor für eine Gruppe von Maschinen keine Werte, auf einer davon in einer PowerShell mit Administratorrechten prüfen, während eine Sitzung **über Citrix verbunden** ist und seit einigen Minuten benutzt wird:
+
+```powershell
+'Citrix_Euem_ClientConnect','Citrix_Euem_RoundTrip' | ForEach-Object { '{0}: {1}' -f $_, @(Get-WmiObject -Namespace 'root\citrix\euem' -Class $_).Count }
+```
+
+Stehen beide auf 0, zeichnet der VDA nichts auf: Dienst und Richtlinie *End User Monitoring* ansehen, dann den Citrix-Support fragen. Werte auf dem VDA, aber keine im Monitor deuten auf die Übertragung zum Delivery Controller. Die [Live-Messung](#live-messung-auf-dem-vda) nutzt andere Zähler und hängt nicht von diesem Dienst ab.
+
 ## Ampeln
 
 | Ampel | Messwert | Quelle | Grün / Gelb / Rot (Standard) |

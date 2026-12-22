@@ -61,6 +61,21 @@ public class AuditStreamTests
     }
 
     [Fact]
+    public void Writing_goes_on_while_the_file_is_read()
+    {
+        using var d = new TempDir();
+        var log = new AuditLog(d.Path, TimeProvider.System);
+        log.Write(new AuditEntry("a", Alice, null, "success", null));
+        var file = Directory.GetFiles(d.Path).Single();
+        using (var reading = JsonlStream.ReadLines(file).GetEnumerator())
+        {
+            Assert.True(reading.MoveNext());
+            log.Write(new AuditEntry("b", Alice, null, "success", null));
+        }
+        Assert.Equal((2, 0), JsonlStream.Verify(file));
+    }
+
+    [Fact]
     public void Two_writers_on_one_file_keep_a_valid_chain()
     {
         using var d = new TempDir();

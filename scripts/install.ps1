@@ -174,13 +174,18 @@ if (-not (Test-Path (Join-Path $SourcePath 'Citrix\sss-broker-worker.ps1'))) { t
 $offline = Join-Path $PhysicalPath 'app_offline.htm'
 $exists = Test-Path $PhysicalPath
 if ($Update -and -not $exists) { throw "-Update needs an existing installation in $PhysicalPath. Run without -Update for the first installation." }
+# The copy below mirrors the folder, which deletes everything that is not part of SSS: never do that to a folder of something else.
+if ($exists -and -not (Test-Path (Join-Path $PhysicalPath 'Sss.Web.dll'))) {
+    $foreign = @(Get-ChildItem -LiteralPath $PhysicalPath -Force | Where-Object { $_.Name -notlike 'sss.*.json*' -and $_.Name -notin 'logs', 'data', 'app_offline.htm' })
+    if ($foreign.Count -gt 0) { throw "$PhysicalPath is not empty and holds no SSS installation. The installation would delete its files. Use an empty or new folder (-PhysicalPath)." }
+}
 $previous = "$PhysicalPath.previous"
 if ($exists -and -not $WhatIfPreference) {
     # keep the running version so a failed update can be undone
     # the configuration may hold keys: it is not copied (a restore keeps the one in place anyway)
-    & robocopy $PhysicalPath $previous /MIR /XF sss.config.json sss.local.json /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null
+    & robocopy $PhysicalPath $previous /MIR /XF sss.config.json sss.local.json sss.config.json.bak-* /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { Warn "Could not back up the current version to $previous (robocopy exit code $LASTEXITCODE)." }
-    foreach ($copy in 'sss.config.json', 'sss.local.json') { Remove-Item (Join-Path $previous $copy) -Force -ErrorAction SilentlyContinue }
+    foreach ($copy in 'sss.config.json', 'sss.local.json', 'sss.config.json.bak-*') { Remove-Item (Join-Path $previous $copy) -Force -ErrorAction SilentlyContinue }
 }
 if ($PSCmdlet.ShouldProcess($PhysicalPath, 'Copy application files')) {
     New-Item -ItemType Directory -Force -Path $PhysicalPath | Out-Null
@@ -189,7 +194,7 @@ if ($PSCmdlet.ShouldProcess($PhysicalPath, 'Copy application files')) {
         Start-Sleep -Seconds 3
     }
     try {
-        & robocopy $SourcePath $PhysicalPath /MIR /XF sss.config.json sss.local.json app_offline.htm /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null
+        & robocopy $SourcePath $PhysicalPath /MIR /XF sss.config.json sss.local.json sss.config.json.bak-* app_offline.htm /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
     } finally {
         Remove-Item $offline -Force -ErrorAction SilentlyContinue
@@ -336,6 +341,7 @@ if (Test-Path $poolIisPath) {
 }
 if ($identity -and $PSCmdlet.ShouldProcess($PhysicalPath, 'Restrict configuration, logs and data to administrators and the app pool')) {
     $private = @(@('logs', '(OI)(CI)M'), @('data', '(OI)(CI)M'), @('sss.config.json', 'R'), @('sss.local.json', 'R'))
+    foreach ($old in Get-ChildItem -LiteralPath $PhysicalPath -Filter 'sss.config.json.bak-*') { $private += , @($old.Name, 'R') }
     foreach ($entry in $private) {
         $item = Join-Path $PhysicalPath $entry[0]
         if (-not (Test-Path -LiteralPath $item)) { continue }
@@ -376,7 +382,7 @@ if (-not $SkipSmokeTest -and -not $WhatIfPreference) {
     if (-not $passed -and $Update -and (Test-Path $previous)) {
         Warn 'The updated version does not answer. Restoring the previous version.'
         Set-Content -Path $offline -Value '<html><body>SSS is being restored.</body></html>' -Encoding UTF8
-        try { & robocopy $previous $PhysicalPath /MIR /XF sss.config.json sss.local.json app_offline.htm /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null }
+        try { & robocopy $previous $PhysicalPath /MIR /XF sss.config.json sss.local.json sss.config.json.bak-* app_offline.htm /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null }
         finally { Remove-Item $offline -Force -ErrorAction SilentlyContinue }
         Restart-WebAppPool -Name $AppPoolName
         throw 'Update failed and was rolled back. The previous version is running again.'

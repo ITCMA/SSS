@@ -1,5 +1,7 @@
 using System.Net;
 using Sss.Web.Audit;
+using Sss.Web.Citrix;
+using Sss.Web.Services;
 using Sss.Web.Providers;
 
 namespace Sss.Tests;
@@ -39,6 +41,28 @@ public class HardeningApiTests : IClassFixture<HelpdeskOnFactory>
         Assert.NotEqual(HttpStatusCode.BadRequest, r.StatusCode);
         var lines = Directory.GetFiles(_f.AuditDir).SelectMany(File.ReadAllLines);
         Assert.Contains(lines, l => l.Contains("\"action\":\"helpdesk:user-summary\"") && l.Contains(MockSessionProvider.OtherSid));
+    }
+
+    [Theory]
+    [InlineData("cross-site", HttpStatusCode.Forbidden)]
+    [InlineData("same-site", HttpStatusCode.Forbidden)]
+    [InlineData("same-origin", HttpStatusCode.OK)]
+    [InlineData("none", HttpStatusCode.OK)]
+    public async Task The_api_answers_no_request_a_foreign_website_started(string site, HttpStatusCode expected)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/helpdesk/live");
+        request.Headers.Add("Sec-Fetch-Site", site);
+        Assert.Equal(expected, (await _c.SendAsync(request)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("DEMO\\o'neil")]
+    [InlineData("DEMO\\x")]
+    public async Task A_launch_user_the_search_does_not_take_stays_in_the_list_by_name(string name)
+    {
+        var monitor = new ODataMonitorClient(new HttpClient(), new CitrixOptions { Controllers = ["ddc01.demo.local"] });
+        var user = await InsightsService.LaunchUserAsync(monitor, name, default);
+        Assert.Equal((name, ""), (user.Name, user.Sid));
     }
 
     [Fact]

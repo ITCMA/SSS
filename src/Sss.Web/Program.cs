@@ -215,7 +215,8 @@ builder.Services.AddRateLimiter(rl =>
     };
     rl.AddPolicy("logoff", http => PerUserPerMinute(http, options, options.RateLimit.LogoffRequestsPerMinute));
     rl.AddPolicy("read", http => PerUserPerMinute(http, options, options.RateLimit.ReadRequestsPerMinute));
-    rl.AddPolicy("health", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter("health",
+    // per caller address: one anonymous caller must not use up the budget of the load balancer probe
+    rl.AddPolicy("health", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
     rl.AddPolicy("helpdesk", http => PerUserPerMinute(http, options, options.RateLimit.HelpdeskRequestsPerMinute));
 });
@@ -269,7 +270,17 @@ app.Use(async (ctx, next) =>
     h.Append("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     h.Append("Cross-Origin-Opener-Policy", "same-origin");
     h.Append("Cross-Origin-Resource-Policy", "same-origin");
-    if (ctx.Request.Path.StartsWithSegments("/api")) h.CacheControl = "no-store";
+    if (ctx.Request.Path.StartsWithSegments("/api"))
+    {
+        h.CacheControl = "no-store";
+        // The API serves only the page of SSS itself. A foreign website could otherwise make the browser of a signed-in person send
+        // requests: it cannot read the answers, but reads are audited under that person's name. Browsers send this header over HTTPS.
+        if (ctx.Request.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site")
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+    }
     await next();
 });
 

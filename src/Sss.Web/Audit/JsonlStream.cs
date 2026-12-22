@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -5,12 +6,13 @@ namespace Sss.Web.Audit;
 
 /// <summary>Append-only JSON-lines file per day for one stream ("audit" or "ops"). Every line carries a <c>chain</c> value,
 /// the SHA-256 of the previous line's chain and this line's own text, so a changed, removed or inserted line in the middle of a
-/// file shows up in <see cref="Verify"/>. The file is opened exclusively for each write, so two worker processes (IIS
-/// overlapped recycling) cannot interleave and break the chain.</summary>
+/// file shows up in <see cref="Verify"/>. Each write opens the file for itself alone among writers, so two worker processes (IIS
+/// overlapped recycling) cannot interleave and break the chain; reading (audit view, check, forwarding) never blocks a write.</summary>
 public sealed class JsonlStream(string directory, string stream, TimeProvider clock, bool perServerFiles)
 {
     private const string ChainKey = ",\"chain\":\"";
-    private readonly object _gate = new();
+    // one gate per file for all instances; between processes the share mode of the open file does the same on Windows
+    private static readonly ConcurrentDictionary<string, object> Gates = new(StringComparer.OrdinalIgnoreCase);
 
     public string Directory => directory;
     public string Stream => stream;
@@ -22,10 +24,10 @@ public sealed class JsonlStream(string directory, string stream, TimeProvider cl
     public void Append(string json)
     {
         var path = PathFor(clock.GetUtcNow());
-        lock (_gate)
+        lock (Gates.GetOrAdd(Path.GetFullPath(path), _ => new object()))
         {
             System.IO.Directory.CreateDirectory(directory);
-            using var fs = OpenExclusive(path);
+            using var fs = OpenForAppend(path);
             var prev = LastChain(fs);
             var line = Seal(json, prev) + "\n";
             fs.Seek(0, SeekOrigin.End);
@@ -34,13 +36,20 @@ public sealed class JsonlStream(string directory, string stream, TimeProvider cl
         }
     }
 
-    private static FileStream OpenExclusive(string path)
+    private static FileStream OpenForAppend(string path)
     {
         for (var attempt = 0; ; attempt++)
         {
-            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read); }
             catch (IOException) when (attempt < 40) { Thread.Sleep(50); }
         }
+    }
+
+    /// <summary>The lines of a log file, opened so that SSS can go on writing to it while it is read.</summary>
+    public static IEnumerable<string> ReadLines(string path)
+    {
+        using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), Encoding.UTF8);
+        while (reader.ReadLine() is { } line) yield return line;
     }
 
     public static string Seal(string json, string prevChain)
@@ -72,7 +81,7 @@ public sealed class JsonlStream(string directory, string stream, TimeProvider cl
     {
         var prev = "";
         var n = 0;
-        foreach (var line in File.ReadLines(path, Encoding.UTF8))
+        foreach (var line in ReadLines(path))
         {
             if (line.Length == 0) continue;
             n++;

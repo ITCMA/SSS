@@ -44,8 +44,8 @@ public sealed partial class AuditReader(IReadOnlyList<string> directories)
                 if (q.Stream is { Length: > 0 } st && !m.Groups[1].Value.Equals(st, StringComparison.OrdinalIgnoreCase)) continue;
                 if (string.CompareOrdinal(m.Groups[2].Value, fromDay) < 0 || string.CompareOrdinal(m.Groups[2].Value, toDay) > 0) continue;
                 IEnumerable<string> lines;
-                try { lines = File.ReadLines(path); } catch (IOException) { continue; }
-                using var e = lines.GetEnumerator();
+                lines = JsonlStream.ReadLines(path);
+                using var e = lines.GetEnumerator();   // the file is opened at the first MoveNext
                 while (true)
                 {
                     try { if (!e.MoveNext()) break; } catch (IOException) { break; }

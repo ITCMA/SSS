@@ -143,7 +143,15 @@ foreach ($s in $drift) {
     Step "Updating $s"
     $target = Get-RemotePath $s 'sss.config.json'
     $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
-    if (Test-Path -LiteralPath $target) { Copy-Item -LiteralPath $target -Destination "$target.bak-$stamp"; Ok "Old file saved as sss.config.json.bak-$stamp" }
+    if (Test-Path -LiteralPath $target) {
+        $backup = "$target.bak-$stamp"
+        Copy-Item -LiteralPath $target -Destination $backup
+        # a new file inherits the rights of the folder, which lets every local user read below inetpub; it may hold keys
+        & icacls $backup /inheritance:d | Out-Null
+        if ($LASTEXITCODE -eq 0) { & icacls $backup /remove:g '*S-1-5-32-545' | Out-Null }
+        if ($LASTEXITCODE -ne 0) { Warn "Could not restrict the backup on $s; check who can read it." }
+        Ok "Old file saved as sss.config.json.bak-$stamp"
+    }
 
     $dataFolder = Get-RemotePath $s 'data'
     New-Item -ItemType Directory -Force -Path $dataFolder | Out-Null
