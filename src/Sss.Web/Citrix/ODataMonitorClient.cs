@@ -60,7 +60,7 @@ public sealed record ConnectionRecord(string SessionKey, DateTimeOffset At, Date
 public sealed record ConnectionList(IReadOnlyList<ConnectionRecord> Rows, bool Truncated);
 
 /// <summary>One application crash (process name and machine id) or one connection failure (reason as the Monitor reports it and machine id).</summary>
-public sealed record FaultRecord(string Name, string? MachineId, DateTimeOffset? At = null, string? SessionKey = null, long? UserId = null, IReadOnlyList<DetailItem>? Items = null);
+public sealed record FaultRecord(string Name, string? MachineId, DateTimeOffset? At = null, string? SessionKey = null, long? UserId = null, IReadOnlyList<DetailItem>? Items = null, int? Code = null);
 
 public sealed record MonitorUser(string Name, string Sid);
 
@@ -143,6 +143,8 @@ public interface IMonitorClient
     /// and give null when the site does not record such data.</summary>
     async Task<IReadOnlyList<MonitorSession>> GetSessionsStartedAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => (await GetRecentAsync(from, ct)).Where(s => s.Start >= from && s.Start < to).ToList();
     Task<IReadOnlyList<FaultRecord>?> GetFailuresBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => Task.FromResult<IReadOnlyList<FaultRecord>?>(null);
+    /// <summary>The connections that came about in that time; null when the site does not list them.</summary>
+    Task<IReadOnlyList<ConnectionRecord>?> GetConnectionsBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => Task.FromResult<IReadOnlyList<ConnectionRecord>?>(null);
     Task<IReadOnlyList<MachineOutage>?> GetMachineOutagesBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => Task.FromResult<IReadOnlyList<MachineOutage>?>(null);
     Task<IReadOnlyList<UsageSample>?> GetDailyUsageAsync(DateOnly day, CancellationToken ct) => Task.FromResult<IReadOnlyList<UsageSample>?>(null);
 
@@ -379,7 +381,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
     private FaultRecord ToRecord(JsonElement r, string dateProp, string name) => new(name, Str(r, "MachineId"), Date(r, dateProp), Str(r, "SessionKey"),
         TryGet(r, "UserId", out var u) && u.ValueKind == JsonValueKind.Number && u.TryGetInt64(out var uid) ? uid : null,
         Props(r).Where(p => !p.Name.EndsWith("Key", StringComparison.Ordinal) && p.Name is not ("Id" or "MachineId" or "UserId" or "CreatedDate" or "ModifiedDate"))
-            .Select(p => Format(p.Name, p.Value)).OfType<DetailItem>().Take(14).ToList());
+            .Select(p => Format(p.Name, p.Value)).OfType<DetailItem>().Take(14).ToList(), Int32(r, "ConnectionFailureEnumValue"));
 
     public async Task<IReadOnlyList<MonitorSession>> GetSessionsByKeyAsync(IEnumerable<string> sessionKeys, CancellationToken ct)
     {
@@ -418,6 +420,12 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         if ((await MetaAsync(ct)).FirstOrDefault(e => e.Key.StartsWith("ConnectionFailureLog", StringComparison.OrdinalIgnoreCase)).Value is not { } props
             || new[] { "FailureDate", "CreatedDate" }.FirstOrDefault(props.ContainsKey) is not { } date) return null;
         return (await PagedJsonAsync($"ConnectionFailureLogs?$filter={Esc($"{date} ge {Iso(from)} and {date} lt {Iso(to)}")}", ct, DayPages)).Select(r => ToRecord(r, date, "") with { Items = null }).ToList();
+    }
+
+    public async Task<IReadOnlyList<ConnectionRecord>?> GetConnectionsBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        if (await ConnectionFieldsAsync(ct) is not { } f) return null;
+        return (await PagedJsonAsync($"Connections?$filter={Esc($"EstablishmentDate ge {Iso(from)} and EstablishmentDate lt {Iso(to)}")}&$select={f.Select}", ct, DayPages)).Select(ToConnection).OfType<ConnectionRecord>().ToList();
     }
 
     public async Task<IReadOnlyList<MachineOutage>?> GetMachineOutagesBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)

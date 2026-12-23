@@ -205,6 +205,9 @@ public sealed class TrendOptions
 
     /// <summary>The daily figures are deleted after this many days (30 to 1100).</summary>
     public int RetentionDays { get; set; } = 400;
+
+    /// <summary>The trend calls for attention from this many connection failures per 100 logons (0.5 to 100, 0 = no limit). Counted are failures after which the user did not get in within 15 minutes.</summary>
+    public double FailuresWarn { get; set; } = 5;
 }
 
 /// <summary>"Report a problem" in the session list of every user. The helpdesk sees the reports with the diagnosis data of the session. Off by default.</summary>

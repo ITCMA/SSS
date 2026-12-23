@@ -867,7 +867,7 @@ function renderToday(d) {
   const SIGN = { warn: '▲', info: 'ℹ', good: '✔' }, SHOW = { logonTime: 'ins-groups', logons: 'ins-day', faults: 'ins-crash', failures: 'ins-fail' };
   const text = (c) => {
     const pct = c.usual > 0 ? Math.round((Math.abs(c.now - c.usual) / c.usual) * 100) : 0, key = { logonTime: c.now > c.usual ? 'todaySlower' : 'todayFaster', logons: c.now > c.usual ? 'todayMore' : 'todayFewer', faults: 'todayFaults', failures: 'todayFailures' }[c.kind];
-    const where = [c.machine?.split('.')[0], c.group, c.name].filter(Boolean).join(', ');
+    const where = [c.machine?.split('.')[0], c.group, cause(c.name)].filter(Boolean).join(', ');
     return t(key, { now: c.now, usual: c.usual, pct }) + (where ? ` ${t('todayWhere', { where })}` : '');
   };
   list.replaceChildren(...d.changes.map((c) => {
@@ -917,7 +917,7 @@ function renderTrend(d) {
   const worse = names('worse'), better = names('better'), compared = d.rows.some((r) => !['unknown'].includes(r.direction));
   $('trend-verdict').replaceChildren(...(d.verdict === 'few' ? [t('trendFew')] : [
     el('strong', { class: STATE[d.verdict][1], text: `${STATE[d.verdict][0]} ${t(`trendIs_${d.verdict}`)}` }), ' ',
-    !compared ? t('trendNoBefore', { n: d.days }) : [worse && t('trendWorse', { list: worse }), better && t('trendBetter', { list: better }), !worse && !better && t('trendSame', { n: d.days })].filter(Boolean).join(' ')]));
+    !compared ? (d.compareFrom ? t('trendCompareFrom', { n: d.days, date: new Intl.DateTimeFormat(state.lang, { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(d.compareFrom)) }) : t('trendNoBefore', { n: d.days })) : [worse && t('trendWorse', { list: worse }), better && t('trendBetter', { list: better }), !worse && !better && t('trendSame', { n: d.days })].filter(Boolean).join(' ')]));
   const table = $('trend-table'), rows = d.rows.filter((r) => r.now != null);
   table.hidden = rows.length === 0;
   table.tHead.replaceChildren(el('tr', {}, ...[t('trendCol'), t('colState'), t('trendNow', { n: d.days }), t('trendBefore', { n: d.days }), t('trendChange'), t('insTrend_course')].map((x) => el('th', { scope: 'col', text: x }))));
@@ -925,7 +925,7 @@ function renderTrend(d) {
     const st = STATE[r.state], dir = DIR[r.direction];
     return el('tr', {},
       cell(t('trendCol'), el('span', {}, t(`trend_${r.kind}`), el('small', { class: 'muted why', text: t(`trendHint_${r.kind}`) }))),
-      cell(t('colState'), st ? el('span', { class: st[1], text: `${st[0]} ${t(st[2])}` }) : '–'),
+      cell(t('colState'), st ? el('span', { class: st[1], text: `${st[0]} ${t(st[2])}` }) : r.kind === 'logons' ? '–' : t('trendNotRated')),
       cell(t('trendNow', { n: d.days }), el('strong', { text: val(r.kind, r.now) })),
       cell(t('trendBefore', { n: d.days }), val(r.kind, r.before)),
       cell(t('trendChange'), r.direction === 'unknown' ? t('trendUnknown') : el('span', dir ? { class: dir[1], text: `${dir[0]} ${t(`trendDir_${r.direction}`)} (${diff(r)})` } : { text: r.direction === 'same' ? t('trendDir_same') : `${t(`trendDir_${r.direction}`)} (${diff(r)})` })),
@@ -937,13 +937,28 @@ function renderTrend(d) {
     return el('li', {}, name, `: ${t(`trend_${m.kind}`)} ${t('trendFromTo', { from: val(m.kind, m.before), to: val(m.kind, m.now) })}`);
   })))] : []);
   $('trend-movers').replaceChildren(...side(t('trendMoversWorse'), d.movers.filter((m) => !m.better)), ...side(t('trendMoversBetter'), d.movers.filter((m) => m.better)));
+  // why people did not get in, and the machines where that happens far more often than elsewhere
+  const spots = d.spots ?? [], causes = d.causes ?? [];
+  $('trend-causes').replaceChildren(...(d.blocked ? [el('div', {}, el('h4', { text: t('trendCauses') }), el('p', { class: 'muted', text: t('trendCausesNote', { n: d.blocked, all: d.failures }) }),
+    el('ul', {}, ...causes.map((c) => el('li', { text: `${cause(c.name)}: ${c.count} (${Math.round((c.count / d.blocked) * 100)} %)` }))))] : []),
+  ...(spots.length ? [el('div', {}, el('h4', { text: t('trendSpots') }), el('ul', {}, ...spots.map((s) => {
+    const b = el('button', { type: 'button', class: 'linkish', text: s.machine.split('.')[0], title: s.machine });
+    b.addEventListener('click', () => openMachine(s.machine));
+    return el('li', {}, b, `: ${t('trendSpot', { n: s.failures, logons: s.logons, rate: num(s.rate) })}`);
+  })))] : []));
+  // the first ten, the rest on request
+  const listOf = (items) => [el('ul', {}, ...items.slice(0, 10)), items.length > 10 ? el('details', { id: 'trend-more', ...(moreOpen ? { open: '' } : {}) }, el('summary', { text: t('trendMore', { n: items.length - 10 }) }), el('ul', {}, ...items.slice(10))) : ''];
+  const moreOpen = $('trend-more')?.open;
   // null = the configuration says that nothing is kept about users
-  $('trend-people').replaceChildren(...(d.people?.length ? [el('div', {}, el('h4', { text: t('trendPeople') }), el('ul', {}, ...d.people.map((p) => {
+  $('trend-people').replaceChildren(...(d.people?.length ? [el('div', {}, el('h4', { text: t('trendPeople') }), d.peopleTotal > 1 ? el('p', { class: 'muted', text: t('trendPeopleNote', { n: d.peopleTotal }) }) : '', ...listOf(d.people.map((p) => {
     let name = p.name;
     if (p.sid) { name = el('button', { type: 'button', class: 'linkish', text: p.name }); name.addEventListener('click', () => openUser(p.sid, p.name)); }
-    const what = [p.slowDays && t('trendSlowDays', { n: p.slowDays, s: p.slowestSeconds }), p.failures && t('trendFailuresN', { n: p.failures }), p.crashes && t('trendCrashesN', { n: p.crashes })].filter(Boolean).join(', ');
+    const what = [p.slowDays && t('trendSlowDays', { n: p.slowDays, s: p.slowestSeconds }), p.failures && t('trendFailuresN', { n: p.failures }) + (p.cause ? ` (${t('trendMostly', { cause: cause(p.cause) })})` : ''), p.crashes && t('trendCrashesN', { n: p.crashes })].filter(Boolean).join(', ');
     return el('li', {}, name, `: ${t('trendOnDays', { n: p.days })} – ${what}`);
   })))] : []));
+  const pending = $('trend-pending');
+  pending.hidden = !d.pending;
+  pending.textContent = d.pending ? `${d.stuck ? '▲' : 'ℹ'} ${t(d.stuck ? 'trendStuck' : 'trendPending', { n: d.pending, days: d.days })}` : '';
   const missing = d.rows.filter((r) => r.now == null).map((r) => t(`trend_${r.kind}`)).join(', ');
   $('trend-note').textContent = [t('trendNote', { now: d.daysNow, before: d.daysBefore, n: d.days, stored: d.stored }), t(d.userDays ? 'trendUsersKept' : 'trendUsersOff', { n: d.userDays }), missing && d.verdict !== 'few' ? t('trendMissing', { list: missing }) : ''].filter(Boolean).join(' ');
 }
@@ -974,11 +989,15 @@ function sparkline(values, bad, unit = ' s', minSpan = 1) {
 const recState = { faults: { hours: 24, data: null }, failures: { hours: 24, data: null } };
 const fmtTime = (iso) => (iso ? new Intl.DateTimeFormat(state.lang, { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(iso)) : '');
 
+// The Monitor often has only a number for the cause of a connection failure: said in words where it is known.
+const cause = (name) => { const m = /^Code (\d+)$/.exec(name ?? ''), key = m && `cause_${m[1]}`; return key && t(key) !== key ? t(key) : name; };
+const withCauses = (d) => { for (const x of [...(d?.summary ?? []), ...(d?.rows ?? [])]) x.name = cause(x.name); return d; };
+
 // The same records are needed in several places of the page: asked for once per refresh.
 const records = new Map();
 function fetchRecords(kind, hours) {
   const key = `${kind}|${hours}`;
-  if (!records.has(key)) records.set(key, fetch(`api/helpdesk/insights/records?kind=${kind}&hours=${hours}`, { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)));
+  if (!records.has(key)) records.set(key, fetch(`api/helpdesk/insights/records?kind=${kind}&hours=${hours}`, { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then(withCauses));
   return records.get(key);
 }
 
@@ -1250,7 +1269,7 @@ async function openMachine(name) {
     d.usage ? [t('insCpu'), `${d.usage.cpu} % / ${d.usage.peakCpu} %`] : null, d.usage ? [t('insMem'), `${d.usage.memory} % / ${d.usage.peakMemory} %`] : null].filter(Boolean);
   const sect = (title, ...kids) => el('section', { class: 'group' }, el('h3', { text: title }), ...kids);
   const recTable = (rows) => rows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'smalltable' }, el('tbody', {}, ...rows.map((x) => el('tr', {},
-    el('td', { text: fmt(x.at) }), el('td', { text: x.name }), el('td', { text: x.user ?? '' })))))) : el('p', { class: 'muted', text: t('machNone') });
+    el('td', { text: fmt(x.at) }), el('td', { text: cause(x.name) }), el('td', { text: x.user ?? '' })))))) : el('p', { class: 'muted', text: t('machNone') });
   body.replaceChildren(
     el('dl', { class: 'facts' }, ...facts.map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: String(v) })))),   // one box per pair, or the grid separates label and value
     sect(t('machAvail'), availabilityBand(d.outages ?? [], d.info)),

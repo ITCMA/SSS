@@ -500,3 +500,4 @@ svg.chart2 .gridl { stroke: var(--border); stroke-dasharray: 2 3; } svg.chart2 .
   #hd-live td .nobr, #live td .nobr, #hist td .nobr { white-space: nowrap; }
   #live td:last-child .rowactions { flex-direction: column; align-items: stretch; }
 }
+#trend-table .state-active, #trend-table .state-disconnected { white-space: nowrap; }

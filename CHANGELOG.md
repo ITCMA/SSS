@@ -2,6 +2,24 @@
 
 All notable changes to SSS. The project follows [Semantic Versioning](docs/COMPATIBILITY.md); versions below 1.0.0 could change configuration keys between minor versions, and every such change is listed here.
 
+## 1.0.3 - 2026-12-23
+
+Connection failures are rated by what they meant for the user. Only the SSS server needs the update; the days kept so far are read once more.
+
+### Added
+- Trend: the most frequent causes of connection failures, and machines on which connections fail far more often than elsewhere, even when the site as a whole is fine.
+- `Sss:Trend:FailuresWarn`: from how many failures per 100 logons the trend calls for attention (default 5).
+- Causes of connection failures in words in all languages, where the Monitor only has a number ("Code 4").
+- Trend: says how many days still have to be read after an update, and when the Monitor did not deliver a part (the reason is in the log).
+- Trend: names the day from which a period can be compared, instead of only saying that the earlier days are missing.
+
+### Changed
+- Trend: the list of users says how many there are and shows all of them on request (at most 50) instead of only ten.
+- Trend: a connection failure counts only when the user did not get in within 15 minutes; maintenance mode is left out.
+
+### Fixed
+- Trend: connection failures and crashes were called "OK" although there was no earlier period to compare them with.
+
 ## 1.0.2 - 2026-12-23
 
 Map over time, a tidied Insights tab, notifications and problem reports. All existing configuration keys stay as they are; everything that sends something is off by default. **New and on: SSS keeps daily figures for the trend, per user for 90 days. Agree on it before the update or switch it off in `Sss:Privacy`.** Only the SSS server needs the update.

@@ -118,6 +118,7 @@ public static partial class ConfigSchema
             else if (pt == typeof(Dictionary<string, string>)) node = new JsonObject { ["type"] = "object", ["additionalProperties"] = new JsonObject { ["type"] = "string" } };
             else if (pt == typeof(bool)) node = new JsonObject { ["type"] = "boolean" };
             else if (pt == typeof(int)) node = new JsonObject { ["type"] = "integer" };
+            else if (pt == typeof(double)) node = new JsonObject { ["type"] = "number" };
             else node = new JsonObject { ["type"] = "string" };
 
             if (Enums.TryGetValue(full, out var values))

@@ -45,6 +45,7 @@ public class ConfigKeysTests
         return type switch
         {
             "boolean" => [def.ValueKind == JsonValueKind.True ? "false" : "true"],
+            "number" => [((def.ValueKind == JsonValueKind.Number ? def.GetDouble() : 0) + 7.5).ToString(System.Globalization.CultureInfo.InvariantCulture)],
             "integer" => [((def.ValueKind == JsonValueKind.Number ? def.GetInt32() : 0) + 7).ToString()],
             "array" => [Other(node.GetProperty("items"), "sample-value")],
             _ => [Other(node, "sample-value")],
@@ -82,7 +83,7 @@ public class ConfigKeysTests
 
             var options = cfg.GetSection("Sss").Get<SssOptions>() ?? new SssOptions();
             var read = Read(options, type == "object" ? [.. path.Split(':'), "sample-key"] : path.Split(':'));
-            var got = read is IEnumerable list and not string ? string.Join(",", list.Cast<object>()) : read?.ToString();
+            var got = read is IEnumerable list and not string ? string.Join(",", list.Cast<object>()) : Convert.ToString(read, System.Globalization.CultureInfo.InvariantCulture);
 
             if (!string.Equals(got, values[0], StringComparison.OrdinalIgnoreCase)) problems.Add($"{path}: wrote '{values[0]}', options hold '{got}'");
             var unknown = ConfigCheck.UnknownKeys(cfg.GetSection("Sss"));

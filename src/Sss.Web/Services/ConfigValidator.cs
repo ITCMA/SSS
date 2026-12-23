@@ -151,6 +151,7 @@ public static partial class ConfigValidator
         if (o.Alerts.Enabled && n.Webhooks.Length == 0 && n.Mail.Host.Length == 0) warn("Sss:Alerts is on but Sss:Notify has no destination: alerts only go to the operations log.");
         if (o.Privacy.TrendUserDays is < 7 or > 400) warn("Sss:Privacy:TrendUserDays is used between 7 and 400 days.");
         if (o.Privacy.TrendMinPeople is < 1 or > 100) warn("Sss:Privacy:TrendMinPeople is used between 1 and 100.");
+        if (o.Trend.FailuresWarn is not 0 and (< 0.5 or > 100)) warn("Sss:Trend:FailuresWarn is used between 0.5 and 100 failures per 100 logons (0 = no limit).");
         if (o.Trend.RetentionDays is < 30 or > 1100) warn("Sss:Trend:RetentionDays is used between 30 and 1100 days.");
         if (o.Reports.RetentionDays is < 1 or > 365) warn("Sss:Reports:RetentionDays is used between 1 and 365 days.");
         if (o.Reports.Enabled && o.Instances.Directory.Length > 0 && o.Reports.Directory.Length == 0) warn("Several servers are configured (Sss:Instances) but Sss:Reports:Directory is empty: every server shows only the reports made on it.");

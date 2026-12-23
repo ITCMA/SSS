@@ -233,6 +233,7 @@ Beschreibung und Beispiele zu diesem und den nächsten beiden Abschnitten: [Bena
 |---|---|---|
 | `Enabled` | `true` | Wenige Zahlen je Tag sammeln und in Insights „Gesamtblick und Tendenz“ zeigen. |
 | `RetentionDays` | `400` | Die Tageswerte werden nach so vielen Tagen gelöscht (30 bis 1100). |
+| `FailuresWarn` | `5` | Ab so vielen Verbindungsfehlern je 100 Anmeldungen verlangt die Tendenz Aufmerksamkeit (0,5 bis 100, `0` = keine Grenze). Es zählen nur Fehler, nach denen der Benutzer nicht innerhalb von 15 Minuten hineinkam. |
 
 Die Zahlen liegen im Ordner `trend` des Datenordners, bei mehreren Servern in dem von `Sss:Instances:Directory`; dort schreibt sie ein Server. Was über einzelne Personen gespeichert wird: [Datenschutz](#datenschutz-sssprivacy). Details: [Insights](INSIGHTS.de.md#gesamtblick-und-tendenz).
 

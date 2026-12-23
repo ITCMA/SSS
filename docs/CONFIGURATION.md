@@ -233,6 +233,7 @@ Description and examples for this and the next two sections: [Alerts and problem
 |---|---|---|
 | `Enabled` | `true` | Collect a few figures per day and show "Overall view and trend" in Insights. |
 | `RetentionDays` | `400` | The daily figures are deleted after this many days (30 to 1100). |
+| `FailuresWarn` | `5` | From this many connection failures per 100 logons the trend calls for attention (0.5 to 100, `0` = no limit). Only failures after which the user did not get in within 15 minutes count. |
 
 The figures are in the folder `trend` of the data folder, with several servers in that of `Sss:Instances:Directory`, where one server writes them. What is kept about single people: [data protection](#data-protection-sssprivacy). Details: [Insights](INSIGHTS.md#overall-view-and-trend).
 

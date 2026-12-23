@@ -132,7 +132,7 @@ public sealed class AlertService(SssOptions options, IBrokerClient? broker, IMon
                 else if (failures.Count >= O.FailuresPerHour)
                 {
                     var top = failures.GroupBy(x => x.Name).OrderByDescending(g => g.Count()).First().Key;
-                    list.Add(new("failures", "site", "warn", Text($"{failures.Count} Verbindungsfehler in der letzten Stunde, am häufigsten: {top}.", $"{failures.Count} connection failures in the last hour, most often: {top}.")));
+                    list.Add(new("failures", "site", "warn", Text($"{failures.Count} Verbindungsfehler in der letzten Stunde, am häufigsten: {FailureCause.Text(top, true)}.", $"{failures.Count} connection failures in the last hour, most often: {FailureCause.Text(top, false)}.")));
                 }
             }
         }
