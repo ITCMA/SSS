@@ -49,6 +49,34 @@ public class SessionServiceTests : IDisposable
         Assert.Contains("rejected", File.ReadAllText(Directory.GetFiles(_auditDir).Single()));
     }
 
+    /// <summary>A Citrix site that lists the sessions but gives no answer to the log-off.</summary>
+    private sealed class NoAnswer(ISessionProvider inner) : ISessionProvider
+    {
+        public CancellationToken Seen;
+        public Task<SessionQueryResult> GetSessionsAsync(UserIdentity user, TimeSpan historyWindow, CancellationToken ct) => inner.GetSessionsAsync(user, historyWindow, ct);
+        public Task<IReadOnlyList<string>> LogoffAsync(UserIdentity user, IReadOnlyCollection<string> uids, CancellationToken ct)
+        {
+            Seen = ct;
+            throw new ProviderUnavailableException("timeout");
+        }
+    }
+
+    [Fact]
+    public async Task A_logoff_without_an_answer_is_still_in_the_audit_trail()
+    {
+        var provider = new NoAnswer(new MockSessionProvider(TimeProvider.System, new QualityEvaluator(new QualityThresholds())));
+        var svc = new SessionService(provider, new AuditLog(_auditDir, TimeProvider.System), TimeProvider.System);
+        using var browser = new CancellationTokenSource();
+
+        await Assert.ThrowsAsync<ProviderUnavailableException>(() => svc.LogoffAsync(Me, LogoffScope.All, null, "10.0.0.1", browser.Token));
+
+        var lines = File.ReadAllLines(Directory.GetFiles(_auditDir).Single());
+        Assert.Equal(3, lines.Length);                                       // one per session that was to be ended
+        Assert.All(lines, l => Assert.Contains("\"result\":\"failed\"", l));
+        Assert.All(lines, l => Assert.Contains("no confirmation", l));
+        Assert.False(provider.Seen.CanBeCanceled);                           // closing the browser does not stop it halfway
+    }
+
     [Fact]
     public async Task Logoff_own_session_moves_it_to_history()
     {

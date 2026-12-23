@@ -1,6 +1,11 @@
 # SSS – Session Self Service
 
-[Deutsche Version](README.de.md)
+[![Release](https://img.shields.io/github/v/release/ITCMA/SSS)](https://github.com/ITCMA/SSS/releases/latest)
+[![CI](https://github.com/ITCMA/SSS/actions/workflows/ci.yml/badge.svg)](https://github.com/ITCMA/SSS/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/ITCMA/SSS/actions/workflows/codeql.yml/badge.svg)](https://github.com/ITCMA/SSS/actions/workflows/codeql.yml)
+[![License](https://img.shields.io/github/license/ITCMA/SSS)](LICENSE)
+
+[Deutsche Version](README.de.md) · [Quick start](docs/QUICKSTART.md) · [Set-up](docs/SETUP.md) · [Pictures](docs/GALLERY.md) · [Changelog](CHANGELOG.md)
 
 **Your users fix their own Citrix problems in seconds. Your helpdesk sees *why* a session is slow, in one click.**
 
@@ -12,6 +17,7 @@ SSS is a small, fast web portal for **Citrix Virtual Apps and Desktops (CVAD)**.
 </p>
 <p align="center"><em>Demo data: the overview of a user and the world map of the helpdesk. <a href="docs/GALLERY.md">More pictures</a></em></p>
 
+> [!NOTE]
 > **Status: stable (1.0).** Tested end to end on Citrix Virtual Apps and Desktops **2203, 2402, 2507 and 2607 (LTSR)** test sites (single Delivery Controller). **Preview**, implemented but not yet verified on a real site: [several Delivery Controllers and several web servers](docs/MULTI-SERVER.md), [Citrix Cloud](docs/CLOUD.md) and the detection of Citrix Profile Management. The interface is written in English and German; French, Spanish and Chinese are **machine-translated** (corrections welcome). Try it without Citrix: the built-in demo mode needs only the .NET SDK. What stays stable: [versioning and compatibility](docs/COMPATIBILITY.md).
 
 ## For your users: help themselves in one click
@@ -47,8 +53,9 @@ Members of the AD groups of the [roles](docs/ROLES.md) get a **Helpdesk** tab an
 - **Profile analysis, read on the VDA**: local, roaming, Citrix Profile Management or **FSLogix**; container and folder size; a TreeSize-like **folder tree** and the **largest files**; folder redirection; FSLogix and UPM settings and exclusions; and **findings with advice** (container nearly full, Outlook or Teams caches, personal data in the profile, missing exclusions, leftover local profiles, ...).
 - **End applications and processes** of a session through a restricted endpoint on the VDAs (off by default).
 - **"Copy support info"** puts the key facts of a session into the clipboard for a ticket.
-- **Insights tab**: what is conspicuous right now (slow connections and logons, machines not registered or busy), Director-style charts (key figures with trend, health gauge, heat map of the week, logon time per group, utilisation, start times, costs), a machine overview, and the last 30 days of a user at a glance ([docs/INSIGHTS.md](docs/INSIGHTS.md)). Users see their own sessions as clear cards.
-- **Map tab**: all live sessions on a world map with zoom down to the single session and a live search for users, devices and cities, place names, a flight into clouds of devices and an info box on hover; the map data is bundled, nothing goes to a map service ([docs/MAP.md](docs/MAP.md)).
+- **Insights tab**: what is different today than usual, what needs attention now, the overall view and trend over 7, 30 or 90 days, the last 24 hours on one time axis, delivery groups and machines with the reason for their state, crashes and connection failures, and folded below: load, start times, costs and changes ([docs/INSIGHTS.md](docs/INSIGHTS.md)). Users see their own sessions as clear cards.
+- **Map tab**: where devices connect from, live or over up to 30 days, with the last places of a user (office, home office, travelling). Places come from Citrix or from your own networks; nothing goes to a map service ([docs/MAP.md](docs/MAP.md)).
+- **Alerts and problem reports** (optional): Teams, chat or e-mail when a machine loses its registration or logons get slow, and a button with which users report a problem including its diagnosis data ([docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md)).
 - **Environment tab** for admins, with charts and tables: Workspace app versions and platforms of all live sessions, sessions per location, VDA machines by state and agent version, the most started applications, plus a hint for users with an outdated client.
 - **Citrix Cloud (DaaS)**: a read-only mode that reads the cloud Monitor service instead of a Delivery Controller ([docs/CLOUD.md](docs/CLOUD.md)), not yet tested against a real tenant.
 - **Status page** with live health checks instead of digging through event logs; **audit trail** of every search, view, log-off, message and process action: who did what to whom, with a hash chain, an **Audit tab** for the auditor and copies to a **central place** (UNC folder, Syslog/CEF, HTTP/SIEM, SNMP).
@@ -58,6 +65,17 @@ Members of the AD groups of the [roles](docs/ROLES.md) get a **Helpdesk** tab an
   <img src="docs/img/environment-light.png" alt="Environment tab with charts for platforms, locations, VDA machines and applications" width="49%">
 </p>
 <p align="center"><em>Insights: what is conspicuous right now; and the Environment tab</em></p>
+
+## How it works
+
+```mermaid
+flowchart LR
+  U["User and helpdesk<br/>browser"] -- "HTTPS, Windows sign-in" --> S["SSS<br/>one IIS application"]
+  S -- "Broker SDK" --> D["Delivery Controller<br/>live sessions, actions"]
+  S -- "Monitor OData" --> M["Citrix Monitor<br/>history, quality"]
+  S -. "JEA, optional" .-> V["VDA<br/>processes, profile, HDX, live values"]
+  S --> A["Audit trail<br/>local and central"]
+```
 
 ## Why SSS
 
@@ -94,34 +112,62 @@ Open <http://localhost:5080> and add `?shot=profile` or `?shot=processes` to the
 
 ## Documentation
 
-| | |
+### Set up
+
+| Page | Content |
 |---|---|
-| [Parallel sessions](docs/PARALLEL.md) | hint when a user's sessions overlap (shared profile) |
 | [Quick start](docs/QUICKSTART.md) | what to install where, parameters, solid basic configuration |
 | [Set-up guide](docs/SETUP.md) | from nothing to a working SSS: service account, installation, connection, helpdesk |
 | [Requirements](docs/REQUIREMENTS.md) | software, accounts, Citrix, ports |
 | [Configuration reference](docs/CONFIGURATION.md) | every option with default and meaning |
 | [Permissions at a glance](docs/PERMISSIONS.md) | who needs which right, where and why |
-| [Operations](docs/OPERATIONS.md) | update, health probe, status page, audit trail, troubleshooting |
-| [Remote support](docs/SHADOW.md) | shadowing a session from SSS, starter on the helpdesk PC |
+
+### Use
+
+| Page | Content |
+|---|---|
+| [Insights](docs/INSIGHTS.md) | what is conspicuous, delivery group comparison, user history, cards |
+| [Map](docs/MAP.md) | live and up to 30 days, last places of a user, own networks, privacy |
+| [Alerts and problem reports](docs/NOTIFICATIONS.md) | Teams, chat, e-mail; "Report a problem" for users |
 | [HDX tab](docs/HDX.md) | channels from the policies, live values of the VDA, Director link |
-| [Applications, processes and profiles](docs/PROCESSES.md) | the JEA endpoint on the VDAs, setup, security |
+| [Remote support](docs/SHADOW.md) | shadowing a session from SSS, starter on the helpdesk PC |
+| [Parallel sessions](docs/PARALLEL.md) | hint when a user's sessions overlap (shared profile) |
+| [Environment](docs/ENVIRONMENT.md) | client versions and locations, outdated-client hint |
+| [Gallery](docs/GALLERY.md) | all pictures, recreated by one script |
+
+### Operate and scale
+
+| Page | Content |
+|---|---|
+| [Operations](docs/OPERATIONS.md) | update, health probe, status page, audit trail, troubleshooting |
 | [Roles](docs/ROLES.md) | helpdesk levels, auditor, admin, optional ticket number |
 | [Audit trail and central logging](docs/AUDIT.md) | who did what, destinations (UNC, Syslog/CEF, HTTP, SNMP), integrity |
-| [Insights](docs/INSIGHTS.md) | what is conspicuous, delivery group comparison, user history, cards |
-| [Map](docs/MAP.md) | live sessions on a world map, search, privacy |
-| [Gallery](docs/GALLERY.md) | all pictures, recreated by one script |
-| [Citrix Cloud](docs/CLOUD.md) | DaaS, read-only: setup, limits |
-| [Environment](docs/ENVIRONMENT.md) | client versions and locations, outdated-client hint |
+| [Applications, processes and profiles](docs/PROCESSES.md) | the JEA endpoint on the VDAs, setup, security |
 | [Delivery Controllers](docs/CONTROLLERS.md) | discovery, load balancing, virtual address |
 | [Several controllers and servers](docs/MULTI-SERVER.md) | server list, configuration sync, draining, load balancer, Kerberos alias, Monitor over HTTPS |
-| [Data sources](docs/DATA-SOURCES.md) | where the data comes from and how quality is rated |
+| [Citrix Cloud](docs/CLOUD.md) | DaaS, read-only: setup, limits |
+
+### Understand and contribute
+
+| Page | Content |
+|---|---|
 | [Architecture](docs/ARCHITECTURE.md) | components and request flows |
+| [Data sources](docs/DATA-SOURCES.md) | where the data comes from and how quality is rated |
 | [Versioning and compatibility](docs/COMPATIBILITY.md), [Changelog](CHANGELOG.md) | what is stable, how to update |
 | [Threat model](docs/THREAT-MODEL.md), [Security policy](SECURITY.md) | what SSS protects and how to report problems |
 | [Contributing](CONTRIBUTING.md) | development, tests, screenshots |
 
 ## Roadmap
+
+- [ ] Verify the preview features (several controllers and web servers, Citrix Cloud, Profile Management) and the central audit destinations on real sites
+- [ ] Several Citrix sites in one view
+- [ ] Polite "close" of an application (needs a helper inside the user's session)
+- [ ] Stricter custom Citrix role for the service account ([how to derive it](docs/PERMISSIONS.md#narrowing-the-role-open-item-before-10))
+- [ ] Citrix Cloud: log-off and messages through the DaaS REST API
+- [ ] Long-term history (weeks and months) with an optional small database (SQL) in addition to the file-only setup
+
+<details>
+<summary>Already done (12)</summary>
 
 - [x] Citrix provider: live sessions and log-off via Broker SDK (warm Windows PowerShell 5.1 workers), history via Monitor OData
 - [x] Tested on CVAD 2203, 2402, 2507 and 2607 (single Delivery Controller)
@@ -132,16 +178,11 @@ Open <http://localhost:5080> and add `?shot=profile` or `?shot=processes` to the
 - [x] Roles (helpdesk levels, auditor, admin), optional ticket number
 - [x] Central audit trail with hash chain, destinations (UNC, Syslog/CEF, HTTP, SNMP) and Audit tab
 - [x] Delivery Controller discovery and load balancing, server list with drift check, configuration schema and check
-- [ ] Verify the preview features (several controllers and web servers, Citrix Cloud, Profile Management) and the central audit destinations on real sites
-- [ ] Several Citrix sites in one view
-- [ ] Polite "close" of an application (needs a helper inside the user's session)
-- [ ] Stricter custom Citrix role for the service account ([how to derive it](docs/PERMISSIONS.md#narrowing-the-role-open-item-before-10))
 - [x] Citrix Cloud (DaaS) backend, read-only ([description](docs/CLOUD.md)), not yet tested against a real tenant
-- [ ] Citrix Cloud: log-off and messages through the DaaS REST API
 - [x] Insights: timeline "what changed", health score per user and machine, machine load, application start times, cost view
 - [x] Machine availability (7 days) from the Monitor failure log and connection path by day, without a database of our own
-- [ ] Long-term history (weeks and months) with an optional small database (SQL) in addition to the file-only setup
-- [x] 1.0
+
+</details>
 
 ## License
 

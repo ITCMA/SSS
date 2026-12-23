@@ -62,7 +62,7 @@ SSS has no configuration GUI on purpose: a web page that writes its own configur
 | Key | Default | Meaning |
 |---|---|---|
 | `Group` | `""` | AD group (`DOMAIN\Group`) whose members have all helpdesk rights (level 3: find users, see and log off their sessions, send messages, processes, profile, expert view, status). Kept for existing installations; finer levels are in `Sss:Roles`. Resolved to a SID at startup; if it cannot be resolved the group grants nothing. |
-| `ReasonRequired` | `false` | When `true`, require a ticket number or reason (any text, not checked) for every helpdesk log-off, message, process list, profile and end-process; it is written to the audit trail. See [Roles](ROLES.md#ticket-number-or-reason-mandatory). |
+| `ReasonRequired` | `false` | When `true`, require a ticket number or reason (any text, not checked) for every helpdesk log-off, message, process list, profile and end-process; it is written to the audit trail. See [Roles](ROLES.md#ticket-number-or-reason-optional-can-be-made-mandatory). |
 | `BulkAlertThreshold` | `5` | A helpdesk request that logs off this many sessions or more also writes the event `alert:bulk-logoff`. 0 = off. |
 | `MaxSessions` | `1000` | Upper limit of the farm-wide session overview. |
 | `MessageTitle` | `IT Helpdesk` | Title of messages sent to a session. |
@@ -150,9 +150,35 @@ Per user (per IP when no user is known), per server.
 
 Format and fields: [Audit trail](AUDIT.md#the-record).
 
+## Data protection (`Sss:Privacy`)
+
+By default the helpdesk sees everything. Each option makes it stricter; which ones you need, decide with your data protection officer and, where there is one, the works council.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `UserNamesInInsights` | `true` | User names in Insights: findings, crashes, failures, disconnected and parallel sessions, machine page, trend. `false` = "••• 1" instead of the name, without a button to the user and without device names. |
+| `UserNamesOnMap` | `true` | User and device names on the map. `false` = "••• 1" instead. |
+| `UserNamesInTrend` | `true` | Keep daily figures per user (logons, logon time, failures, crashes) and show who has problems again and again. `false` = nothing is kept about users, and what was kept is deleted. |
+| `TrendUserDays` | `90` | The daily figures of users are deleted after this many days (7 to 400). |
+| `TrendMinPeople` | `1` | The trend keeps a machine or delivery group on its own only when at least this many people used it on a day (1 to 100). `1` = all. With `3`, a personal PC does not show when its owner worked. |
+
+```json
+"Sss": {
+  "Privacy": {
+    "UserNamesInInsights": true,
+    "UserNamesOnMap": true,
+    "UserNamesInTrend": true,
+    "TrendUserDays": 90,
+    "TrendMinPeople": 1
+  }
+}
+```
+
+Changes apply after a restart of the app pool. Stricter settings also remove what the trend has kept, a few minutes after the start; relaxed ones read it back as far as the Monitor still has it. The session list, the helpdesk search, a user's page, problem reports and the audit trail always work with names. Related: `Sss:Environment:LocationHistoryDays` (how far back places go, `0` = live only), `Sss:Audit:RetentionDays`, `Sss:Reports:RetentionDays`, `Sss:Trend:RetentionDays`.
+
 ## Data folder (`Sss:DataDirectory`)
 
-Default `data` next to the application. Holds what SSS keeps between restarts: the forwarding positions of the audit destinations, the cached controller list and the drain flag. The app pool identity needs *modify* on it (`install.ps1` sets it). Kept on updates.
+Default `data` next to the application. Holds what SSS keeps between restarts: the forwarding positions of the audit destinations, the cached controller list, the drain flag and the daily figures of the trend. The app pool identity needs *modify* on it (`install.ps1` sets it). Kept on updates.
 
 ## SSS servers (`Sss:Instances`)
 
@@ -169,11 +195,55 @@ See [Server list and configuration](MULTI-SERVER.md#server-list-and-configuratio
 
 | Key | Default | Meaning |
 |---|---|---|
-| `Locations` | `[]` | Your sites: a list of `{ "Name": "...", "Networks": [ "10.20.0.0/16", ... ] }`. The Environment tab counts sessions per location; the most specific network wins. |
+| `Locations` | `[]` | Your sites: a list of `{ "Name": "...", "Networks": [ "10.20.0.0/16", ... ] }`. The Environment tab counts sessions per location; the most specific network wins. Three more keys put a network on the [map](MAP.md): `Country` (English name or two-letter code), `City`, and `Kind` (`Office`, `Home`, `Vpn` or `Other`), shown with the last places of a user. |
+| `LocationHistoryDays` | `30` | How many days back the map and the last places of a user go (0 to 30). 0 = live sessions only. This shows where people were: agree on it with your data protection officer. |
 | `MinClientVersion` | `{}` | Oldest acceptable Workspace app version per platform (`"*"` = every other platform). Older clients are marked in the Environment tab and their users get a hint. Empty = no check. |
 | `HintOutdatedClient` | `true` | Show the user the hint when the own Workspace app is below the minimum. |
 
 Details and privacy notes: [Environment](ENVIRONMENT.md). The field names of the client version and platform in the Monitor are `Sss:Citrix:Monitor:ClientVersionField` and `ClientPlatformField`.
+
+## Alerts (`Sss:Alerts`)
+
+Description and examples for this and the next two sections: [Alerts and problem reports](NOTIFICATIONS.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Watch the site and report problems to the destinations of `Sss:Notify`. |
+| `CheckSeconds` | `120` | Seconds between two checks (60 to 3600). |
+| `ConfirmMinutes` | `5` | A problem is reported when it has lasted this long, and as solved when it has been gone as long. 0 = at once. |
+| `Kinds` | `[]` | `Registration`, `Logon`, `Load`, `Failures`, `Citrix`. Empty = all. |
+| `MinLogons` | `5` | Slow logons count only from this many logons of a delivery group in the last hour. |
+| `FailuresPerHour` | `10` | Connection failures within an hour from which they are reported. 0 = never. |
+
+## Destinations of messages (`Sss:Notify`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Language` | `en` | Language of the messages: `en` or `de`. |
+| `Webhooks` | `[]` | List of `Name`, `Url` (secret, best in `sss.local.json`), `Format` (`Teams` = adaptive card for a Teams workflow, `Text` = `{"text": "..."}` for Slack, Mattermost and others) and `Topics` (`Alerts`, `Reports`; empty = both). |
+| `Mail:Host`, `Mail:Port` | `""`, `25` | Mail server. Empty = no e-mail. |
+| `Mail:StartTls` | `true` | Encrypt with STARTTLS. Port 465 is not supported. |
+| `Mail:From`, `Mail:To` | `""`, `[]` | Sender and list of recipients. |
+| `Mail:UserName`, `Mail:PasswordFile` | `""` | Login, if the mail server asks for one. The password is read from the file. |
+| `Mail:Topics` | `[]` | `Alerts`, `Reports`; empty = both. |
+
+## Overall view and trend (`Sss:Trend`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Collect a few figures per day and show "Overall view and trend" in Insights. |
+| `RetentionDays` | `400` | The daily figures are deleted after this many days (30 to 1100). |
+
+The figures are in the folder `trend` of the data folder, with several servers in that of `Sss:Instances:Directory`, where one server writes them. What is kept about single people: [data protection](#data-protection-sssprivacy). Details: [Insights](INSIGHTS.md#overall-view-and-trend).
+
+## Problem reports (`Sss:Reports`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Users see the button *Report a problem*. |
+| `Directory` | `""` | Folder of the reports. Empty = `reports` in the data folder. Several servers need a shared folder. |
+| `RetentionDays` | `14` | Reports are deleted after this many days (1 to 365). |
+| `MaxPerUserPerDay` | `10` | Reports one user can send within 24 hours. |
 
 ## Metrics (`Sss:Metrics`)
 

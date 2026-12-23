@@ -98,6 +98,14 @@ public static partial class ConfigValidator
             foreach (var n in loc.Networks)
                 if (EnvironmentService.ParseNetwork(n) is null) Error($"Sss:Environment:Locations '{loc.Name}': '{n}' is not a network like 10.20.0.0/16 or an address.");
         }
+        foreach (var loc in o.Environment.Locations.Where(l => l.Kind.Length > 0 && !new[] { "office", "home", "vpn", "other" }.Contains(l.Kind, StringComparer.OrdinalIgnoreCase)))
+            Error($"Sss:Environment:Locations '{loc.Name}': unknown Kind '{loc.Kind}'. Use Office, Home, Vpn or Other.");
+        foreach (var loc in o.Environment.Locations.Where(l => l.City.Length > 0 && l.Country.Length == 0))
+            Warn($"Sss:Environment:Locations '{loc.Name}' has a City but no Country: it is not shown on the map.");
+        if (o.Environment.LocationHistoryDays is < 0 or > 30) Warn("Sss:Environment:LocationHistoryDays is used between 0 and 30 days.");
+
+        ValidateNotify(o, Error, Warn);
+
         foreach (var (platform, min) in o.Environment.MinClientVersion)
             if (platform.Length == 0 || ClientVersions.Parse(min) is null) Error($"Sss:Environment:MinClientVersion '{platform}': '{min}' is not a version like 26.3.0.");
 
@@ -112,6 +120,40 @@ public static partial class ConfigValidator
 
         foreach (var key in ConfigCheck.UnknownKeys(sss)) Warn($"Unknown configuration key {key} is ignored.");
         return f;
+    }
+
+    private static void ValidateNotify(SssOptions o, Action<string> error, Action<string> warn)
+    {
+        var n = o.Notify;
+        static bool Topic(string t) => t.Equals("Alerts", StringComparison.OrdinalIgnoreCase) || t.Equals("Reports", StringComparison.OrdinalIgnoreCase);
+        if (!n.Language.Equals("en", StringComparison.OrdinalIgnoreCase) && !n.Language.Equals("de", StringComparison.OrdinalIgnoreCase)) error($"Unknown Sss:Notify:Language '{n.Language}'. Use 'en' or 'de'.");
+        foreach (var w in n.Webhooks)
+        {
+            // the address itself is a secret and never part of a message
+            if (!(Uri.TryCreate(w.Url, UriKind.Absolute, out var u) && u.Scheme is "https" or "http")) error($"Sss:Notify:Webhooks '{w.Name}': Url must be an absolute https:// address.");
+            else if (u.Scheme == "http") warn($"Sss:Notify:Webhooks '{w.Name}' uses http://: names of users and machines are sent without encryption.");
+            if (!w.Format.Equals("Teams", StringComparison.OrdinalIgnoreCase) && !w.Format.Equals("Text", StringComparison.OrdinalIgnoreCase)) error($"Sss:Notify:Webhooks '{w.Name}': unknown Format '{w.Format}'. Use 'Teams' or 'Text'.");
+        }
+        foreach (var t in n.Webhooks.SelectMany(w => w.Topics).Concat(n.Mail.Topics).Where(t => !Topic(t))) error($"Sss:Notify: unknown topic '{t}'. Use 'Alerts' or 'Reports'.");
+        if (n.Mail.Host.Length > 0)
+        {
+            if (!HostRegex().IsMatch(n.Mail.Host)) error("Sss:Notify:Mail:Host is not a valid server name.");
+            if (n.Mail.Port is < 1 or > 65535) error("Sss:Notify:Mail:Port must be between 1 and 65535.");
+            if (n.Mail.Port == 465) warn("Sss:Notify:Mail:Port 465 expects TLS from the first byte, which is not supported. Use 587 or 25 with StartTls.");
+            if (!System.Net.Mail.MailAddress.TryCreate(n.Mail.From, out _)) error("Sss:Notify:Mail:From is not a valid e-mail address.");
+            if (n.Mail.To.Length == 0) error("Sss:Notify:Mail:To lists no recipient.");
+            foreach (var to in n.Mail.To.Where(t => !System.Net.Mail.MailAddress.TryCreate(t, out _))) error($"Sss:Notify:Mail:To contains '{to}', which is not a valid e-mail address.");
+            if (!n.Mail.StartTls) warn("Sss:Notify:Mail:StartTls is off: messages with names of users and machines are sent without encryption.");
+            if (n.Mail.UserName.Length > 0 && n.Mail.PasswordFile.Length == 0) error("Sss:Notify:Mail:UserName is set but PasswordFile is empty.");
+        }
+        foreach (var k in o.Alerts.Kinds.Where(k => !AlertService.AllKinds.Contains(k, StringComparer.OrdinalIgnoreCase))) error($"Sss:Alerts:Kinds: unknown kind '{k}'. Use Registration, Logon, Load, Failures or Citrix.");
+        if (o.Alerts.CheckSeconds is < 60 or > 3600) warn("Sss:Alerts:CheckSeconds is used between 60 and 3600 seconds.");
+        if (o.Alerts.Enabled && n.Webhooks.Length == 0 && n.Mail.Host.Length == 0) warn("Sss:Alerts is on but Sss:Notify has no destination: alerts only go to the operations log.");
+        if (o.Privacy.TrendUserDays is < 7 or > 400) warn("Sss:Privacy:TrendUserDays is used between 7 and 400 days.");
+        if (o.Privacy.TrendMinPeople is < 1 or > 100) warn("Sss:Privacy:TrendMinPeople is used between 1 and 100.");
+        if (o.Trend.RetentionDays is < 30 or > 1100) warn("Sss:Trend:RetentionDays is used between 30 and 1100 days.");
+        if (o.Reports.RetentionDays is < 1 or > 365) warn("Sss:Reports:RetentionDays is used between 1 and 365 days.");
+        if (o.Reports.Enabled && o.Instances.Directory.Length > 0 && o.Reports.Directory.Length == 0) warn("Several servers are configured (Sss:Instances) but Sss:Reports:Directory is empty: every server shows only the reports made on it.");
     }
 
     private static void ValidateCitrix(SssOptions o, Action<string> error, Action<string> warn)

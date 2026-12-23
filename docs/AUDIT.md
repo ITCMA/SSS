@@ -2,7 +2,7 @@
 
 [Deutsch](AUDIT.de.md)
 
-Every action that changes something or looks at somebody else's data is written to the audit trail, with **who** did it (always the person who clicked, also for the user's own actions), **to whom**, **when**, **from where**, on **which server** and in which **request**. The ticket number or reason the helpdesk entered is part of it ([roles](ROLES.md#ticket-number-or-reason-mandatory)).
+Every action that changes something or looks at somebody else's data is written to the audit trail, with **who** did it (always the person who clicked, also for the user's own actions), **to whom**, **when**, **from where**, on **which server** and in which **request**. The ticket number or reason the helpdesk entered is part of it ([roles](ROLES.md#ticket-number-or-reason-optional-can-be-made-mandatory)).
 
 The virtual desktops are rebuilt every day, so nothing is logged there. SSS writes the trail itself, on the web servers (which are persistent), and copies it to central destinations.
 
@@ -43,7 +43,7 @@ One JSON object per line:
 | `server`, `requestId` | the SSS server and the request, to follow one click through all logs |
 | `chain` | hash chain, see integrity |
 
-Actions: `logoff:*`, `helpdesk-logoff:*`, `helpdesk-message`, `helpdesk:search`, `helpdesk:list-all`, `helpdesk:view`, `helpdesk:details`, the overviews that name users (`helpdesk:insights`, `helpdesk:map`, `helpdesk:machine`, `helpdesk:records`, `helpdesk:user-summary`), `shadow`, `hdx-info`, `live-info` (live measurement; once per ten minutes per viewer and session), `list-processes`, `end-process`, `profile-info`, `audit:view`, `audit:export`, and the alert `alert:bulk-logoff`. Looking things up is logged once per five minutes per helpdesk member and user, so the automatic refresh does not flood the trail.
+Actions: `logoff:*`, `helpdesk-logoff:*`, `helpdesk-message`, `helpdesk:search`, `helpdesk:list-all`, `helpdesk:view`, `helpdesk:details`, the overviews that name users (`helpdesk:insights`, `helpdesk:map`, `helpdesk:machine`, `helpdesk:records`, `helpdesk:user-summary`, `helpdesk:user-places`, `helpdesk:reports`), `problem-report` and `problem-report:done`, `shadow`, `hdx-info`, `live-info` (live measurement; once per ten minutes per viewer and session), `list-processes`, `end-process`, `profile-info`, `audit:view`, `audit:export`, and the alert `alert:bulk-logoff`. Looking things up is logged once per five minutes per helpdesk member and user, so the automatic refresh does not flood the trail.
 
 ## Integrity
 

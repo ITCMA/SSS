@@ -89,11 +89,18 @@ public sealed partial class HelpdeskService(
         var allowed = uids.Distinct().Where(live.Contains).ToList();
         var rejected = uids.Distinct().Where(u => !live.Contains(u)).ToList();
 
-        var sent = allowed.Count == 0 ? [] : await provider.SendMessageAsync(sid, allowed, options.Helpdesk.MessageTitle, text, ct);
-        foreach (var uid in allowed)
-            audit.Write(new AuditEntry("helpdesk-message", target, uid, sent.Contains(uid) ? "success" : "failed", ip, actor, reason, text));
         foreach (var uid in rejected)
             audit.Write(new AuditEntry("helpdesk-message", target, uid, "rejected-not-owned-or-not-live", ip, actor, reason, text));
+        IReadOnlyList<string> sent;
+        try { sent = allowed.Count == 0 ? [] : await provider.SendMessageAsync(sid, allowed, options.Helpdesk.MessageTitle, text, CancellationToken.None); }
+        catch
+        {
+            foreach (var uid in allowed)
+                audit.Write(new AuditEntry("helpdesk-message", target, uid, "failed", ip, actor, reason, $"{text} [{SessionService.NotConfirmed}]"));
+            throw;
+        }
+        foreach (var uid in allowed)
+            audit.Write(new AuditEntry("helpdesk-message", target, uid, sent.Contains(uid) ? "success" : "failed", ip, actor, reason, text));
         return new LogoffResult(allowed.Count + rejected.Count, sent, rejected);
     }
 

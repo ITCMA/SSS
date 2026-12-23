@@ -40,13 +40,28 @@ public sealed class SssOptions
     /// <summary>The Environment view (client versions, locations) and the outdated-client hint.</summary>
     public EnvironmentOptions Environment { get; set; } = new();
 
+    /// <summary>Automatic messages when something goes wrong in the site.</summary>
+    public AlertOptions Alerts { get; set; } = new();
+
+    /// <summary>Destinations for alerts and problem reports (Teams, other webhooks, e-mail).</summary>
+    public NotifyOptions Notify { get; set; } = new();
+
+    /// <summary>Data protection: where user names appear in evaluations, and what is kept about single people.</summary>
+    public PrivacyOptions Privacy { get; set; } = new();
+
+    /// <summary>Daily figures for "Overall view and trend" in Insights.</summary>
+    public TrendOptions Trend { get; set; } = new();
+
+    /// <summary>"Report a problem" for users.</summary>
+    public ReportOptions Reports { get; set; } = new();
+
     /// <summary>Folder for state SSS keeps between restarts (forwarding positions, controller cache, drain flag).
     /// Relative paths are based on the app directory; the app pool identity needs write access.</summary>
     public string DataDirectory { get; set; } = "data";
 }
 
-/// <summary>The Environment tab shows which Workspace app versions and platforms connect and from which of your locations. Citrix delivers no
-/// location for an on-premises site (the cloud derives it from the address), so locations are the networks you assign to a name.</summary>
+/// <summary>The Environment tab shows which Workspace app versions and platforms connect and from which of your locations. Many
+/// on-premises sites report no location for a client, so locations are the networks you assign to a name (and, for the map, to a city).</summary>
 public sealed class EnvironmentOptions
 {
     /// <summary>Your sites or offices, each with the networks (CIDR or single address) its clients connect from.</summary>
@@ -58,6 +73,10 @@ public sealed class EnvironmentOptions
 
     /// <summary>Show the user a hint in the session list when the own Workspace app is below the minimum version.</summary>
     public bool HintOutdatedClient { get; set; } = true;
+
+    /// <summary>How many days back the helpdesk may see from where devices and users connected (map periods and the last places of a user), 0 to 30.
+    /// 0 = only live sessions. This shows where people were: agree on it with your data protection officer and, where there is one, the works council.</summary>
+    public int LocationHistoryDays { get; set; } = 30;
 }
 
 public sealed class LocationOptions
@@ -67,6 +86,141 @@ public sealed class LocationOptions
 
     /// <summary>Networks of this location, for example 10.20.0.0/16. The most specific match wins.</summary>
     public string[] Networks { get; set; } = [];
+
+    /// <summary>Country for the world map, in English or as a two-letter code (for example "Germany" or "DE"). Needed when Citrix reports no location. Empty = not on the map.</summary>
+    public string Country { get; set; } = "";
+
+    /// <summary>City for the world map, for example "Berlin". Empty or unknown = the middle of the country.</summary>
+    public string City { get; set; } = "";
+
+    /// <summary>What this network is: Office, Home, Vpn or Other. Shown with the last places of a user. Empty = SSS names the place used on most days "usual".</summary>
+    public string Kind { get; set; } = "";
+}
+
+/// <summary>Watches the site in the background and reports problems, and that they are over, to the destinations in "Notify". Off by default.</summary>
+public sealed class AlertOptions
+{
+    /// <summary>Check the site regularly and report problems.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Seconds between two checks (60 to 3600).</summary>
+    public int CheckSeconds { get; set; } = 120;
+
+    /// <summary>A problem is reported when it has lasted this many minutes, and as solved when it has been gone as long. 0 = at once.</summary>
+    public int ConfirmMinutes { get; set; } = 5;
+
+    /// <summary>What is reported: Registration (a machine is switched on but not registered), Logon (slow logons in a delivery group), Load (a machine is overloaded),
+    /// Failures (many connection failures) and Citrix (Broker or Monitor does not answer). Empty = everything.</summary>
+    public string[] Kinds { get; set; } = [];
+
+    /// <summary>Slow logons are reported only when a delivery group had at least this many logons in the last hour.</summary>
+    public int MinLogons { get; set; } = 5;
+
+    /// <summary>Connection failures within one hour from which they are reported. 0 = never.</summary>
+    public int FailuresPerHour { get; set; } = 10;
+}
+
+/// <summary>Where alerts and problem reports are sent. Without a destination they only appear in SSS and in the log.</summary>
+public sealed class NotifyOptions
+{
+    /// <summary>Language of the messages: en or de.</summary>
+    public string Language { get; set; } = "en";
+
+    /// <summary>Chat destinations such as a Teams channel.</summary>
+    public WebhookOptions[] Webhooks { get; set; } = [];
+
+    /// <summary>E-mail through your own mail server.</summary>
+    public MailOptions Mail { get; set; } = new();
+}
+
+public sealed class WebhookOptions
+{
+    /// <summary>Name shown on the status page and in the log.</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>Address of the webhook (https). It is a secret: whoever knows it can post there. Best kept in sss.local.json.</summary>
+    public string Url { get; set; } = "";
+
+    /// <summary>Teams (adaptive card for a Teams workflow) or Text ({"text": "..."} for Slack, Mattermost and others).</summary>
+    public string Format { get; set; } = "Teams";
+
+    /// <summary>What is sent here: Alerts, Reports. Empty = both.</summary>
+    public string[] Topics { get; set; } = [];
+}
+
+public sealed class MailOptions
+{
+    /// <summary>Mail server (SMTP). Empty = no e-mail.</summary>
+    public string Host { get; set; } = "";
+
+    /// <summary>Port of the mail server, usually 25 or 587.</summary>
+    public int Port { get; set; } = 25;
+
+    /// <summary>Encrypt the connection with STARTTLS. The server certificate must be valid. Port 465 (TLS from the first byte) is not supported.</summary>
+    public bool StartTls { get; set; } = true;
+
+    /// <summary>Sender address.</summary>
+    public string From { get; set; } = "";
+
+    /// <summary>Recipients.</summary>
+    public string[] To { get; set; } = [];
+
+    /// <summary>User name when the mail server asks for a login. Empty = without a login.</summary>
+    public string UserName { get; set; } = "";
+
+    /// <summary>File with the password (only readable for the app pool identity).</summary>
+    public string PasswordFile { get; set; } = "";
+
+    /// <summary>What is sent by e-mail: Alerts, Reports. Empty = both.</summary>
+    public string[] Topics { get; set; } = [];
+}
+
+/// <summary>Data protection in the evaluations for the helpdesk. By default everything is shown; every option makes it stricter. The session list, the helpdesk search and
+/// the audit trail always work with names. How far back places go is set in Sss:Environment:LocationHistoryDays.</summary>
+public sealed class PrivacyOptions
+{
+    /// <summary>User names in Insights (findings, crashes, failures, disconnected and parallel sessions, machine page, trend). Off = "••• 1" instead of the name.</summary>
+    public bool UserNamesInInsights { get; set; } = true;
+
+    /// <summary>User and device names on the map. Off = "••• 1" instead of the name.</summary>
+    public bool UserNamesOnMap { get; set; } = true;
+
+    /// <summary>Keep daily figures per user and show in the trend who has problems again and again. Off = nothing is kept about users, and what was kept is deleted.</summary>
+    public bool UserNamesInTrend { get; set; } = true;
+
+    /// <summary>The daily figures of users are deleted after this many days (7 to 400).</summary>
+    public int TrendUserDays { get; set; } = 90;
+
+    /// <summary>The trend lists a machine or delivery group on its own only when at least this many people used it on a day (1 to 100). 1 = all. With 3 a personal PC
+    /// does not show when its owner worked.</summary>
+    public int TrendMinPeople { get; set; } = 1;
+}
+
+/// <summary>"Overall view and trend" in Insights. SSS keeps a few numbers per day, because the Citrix Monitor deletes its data after a while.
+/// What is kept about single people is set in Sss:Privacy.</summary>
+public sealed class TrendOptions
+{
+    /// <summary>Collect the daily figures and show the overall view.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>The daily figures are deleted after this many days (30 to 1100).</summary>
+    public int RetentionDays { get; set; } = 400;
+}
+
+/// <summary>"Report a problem" in the session list of every user. The helpdesk sees the reports with the diagnosis data of the session. Off by default.</summary>
+public sealed class ReportOptions
+{
+    /// <summary>Show the button "Report a problem" to users.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Folder for the reports. Empty = the folder "reports" in the data folder. Several servers need a shared folder.</summary>
+    public string Directory { get; set; } = "";
+
+    /// <summary>Reports are deleted after this many days (1 to 365).</summary>
+    public int RetentionDays { get; set; } = 14;
+
+    /// <summary>How many problems one user can report within 24 hours.</summary>
+    public int MaxPerUserPerDay { get; set; } = 10;
 }
 
 /// <summary>GET /metrics in the Prometheus text format (counters and states, no personal data). IIS must allow anonymous access

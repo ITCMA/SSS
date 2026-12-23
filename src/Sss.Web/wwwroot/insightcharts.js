@@ -1,5 +1,5 @@
 'use strict';
-// The charts of the Insights tab (Director-style): trend lines in the key figures, logon time bars per delivery group, health gauge, sessions by state, a week heat map of the
+// The charts of the Insights tab (Director-style): trend lines in the key figures, a week heat map of the
 // logons, utilisation, application start times and costs. Every chart has an info box on hover (or tap / keyboard focus) and uses the colour variables of the page,
 // so light and dark mode both work. The tables with the exact numbers stay below each chart.
 
@@ -24,7 +24,7 @@ function chartHost(svg) {
 }
 
 const svgText = (parent, x, y, txt, attrs = {}) => { const e = svgEl('text', { x, y, ...attrs }); e.textContent = txt; parent.append(e); return e; };
-const chartCard = (title, hint, ...kids) => el('section', { class: 'chcard' }, el('h3', { text: title }), hint ? el('p', { class: 'muted chhint', text: hint }) : '', ...kids);
+const chartCard = (title, hint, ...kids) => el('section', { class: 'chcard' }, title ? el('h3', { text: title }) : '', hint ? el('p', { class: 'muted chhint', text: hint }) : '', ...kids);
 const legendOf = (items) => el('div', { class: 'chlegend' }, ...items.map(([cls, txt]) => el('span', {}, el('span', { class: `swatch ${cls}` }), txt)));
 const tline = (txt, cls = '') => el('div', { class: cls, text: txt });
 
@@ -44,86 +44,6 @@ function sparkSvg(values, cls = 'cat0') {
   const last = pts.filter(Boolean).at(-1);
   if (last) svg.append(svgEl('circle', { class: 'spdot', cx: last[0], cy: last[1], r: 2.6 }));
   return svg;
-}
-
-// Logon time per delivery group: bar = average, light bar = 90th percentile, dashed line = limit; the colour says whether the group is fine.
-function renderGroupBars(groups) {
-  const box = $('ins-groupbars');
-  const list = groups.filter((g) => g.sessions > 0).slice(0, 12);
-  if (!list.length) { box.replaceChildren(); return; }
-  const lim = state.quality?.logonWarnSeconds ?? 45, W = 1000, L = 170, R = 250, rh = 44, top = 4;
-  const max = Math.max(lim * 1.4, ...list.map((g) => g.p90Seconds)), sc = (W - L - R) / max;
-  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${list.length * rh + top + 22}`, class: 'chart2', role: 'img', 'aria-label': t('chGroupBarsTitle') });
-  const { wrap, bind } = chartHost(svg);
-  list.forEach((g, i) => {
-    const y = top + i * rh, lvl = g.sessions < 5 ? 'few' : g.avgSeconds >= lim ? 'crit' : g.avgSeconds >= lim * 0.7 ? 'warn' : 'good';
-    const row = svgEl('g', { class: 'hitrow' });
-    row.append(svgEl('rect', { x: 0, y, width: W, height: rh - 4, fill: 'transparent' }), svgEl('rect', { class: 'trk', x: L, y: y + 8, width: max * sc, height: 22, rx: 6 }),
-      svgEl('rect', { class: `p90 ${lvl}`, x: L, y: y + 8, width: Math.max(4, g.p90Seconds * sc), height: 22, rx: 6 }),
-      svgEl('rect', { class: `avg ${lvl}`, x: L, y: y + 13, width: Math.max(3, g.avgSeconds * sc), height: 12, rx: 4 }));
-    svgText(row, L - 8, y + 24, g.group.length > 22 ? `${g.group.slice(0, 21)}…` : g.group, { 'text-anchor': 'end' });
-    svgText(row, L + max * sc + 12, y + 24, `Ø ${g.avgSeconds} s · P90 ${g.p90Seconds} s`, { class: 'v' });
-    svg.append(row);
-    bind(row, () => [el('strong', { text: g.group }), tline(`${g.sessions} ${t('colSessions')}`), tline(`${t('insAvg')}: ${g.avgSeconds} s`), tline(`${t('insMedian')}: ${g.medianSeconds} s`), tline(`${t('insP90')}: ${g.p90Seconds} s`),
-      g.sessions < 5 ? tline(t('insFew'), 'muted') : '']);
-  });
-  svg.append(svgEl('line', { class: 'limit', x1: L + lim * sc, x2: L + lim * sc, y1: 0, y2: list.length * rh + top }));
-  svgText(svg, L + lim * sc, list.length * rh + top + 16, t('chLimit', { s: lim }), { 'text-anchor': 'middle' });
-  box.replaceChildren(chartCard(t('chGroupBarsTitle'), t('chGroupBarsHint'), wrap, legendOf([['cat0', t('chAvg')], ['lt', t('chP90')]])));
-}
-
-// The health score of the whole site as a gauge (red below 40, yellow below 70, green from 70) with a bar per delivery group, and the sessions by state as a ring.
-function renderHealth(d) {
-  const box = $('ins-health'), ms = (d.machines ?? []).filter((m) => m.score != null);
-  const avg = (a) => (a.length ? Math.round(a.reduce((s, m) => s + m.score, 0) / a.length) : null);
-  const site = avg(ms), byGroup = [...ms.reduce((mp, m) => mp.set(m.group || '?', [...(mp.get(m.group || '?') ?? []), m]), new Map())].map(([g, a]) => [g, avg(a), a.length]).sort((a, b) => a[1] - b[1]).slice(0, 8);
-  const lvl = (v) => (v < 40 ? 'crit' : v < 70 ? 'warn' : 'good');
-
-  const g = svgEl('svg', { viewBox: '0 0 560 190', class: 'chart2', role: 'img', 'aria-label': t('chHealthTitle') });
-  const { wrap: gw, bind: gb } = chartHost(g), cx = 150, cy = 150, r = 105;
-  const pt = (f) => [cx + r * Math.cos(Math.PI * (1 - f)), cy - r * Math.sin(Math.PI * (1 - f))];
-  const arc = (f0, f1, cls, w) => { const [x0, y0] = pt(f0), [x1, y1] = pt(f1); g.append(svgEl('path', { class: `garc ${cls}`, 'stroke-width': w, d: `M${x0},${y0} A${r},${r} 0 0 1 ${x1},${y1}` })); };
-  arc(0, 0.4, 'crit z', 22); arc(0.4, 0.7, 'warn z', 22); arc(0.7, 1, 'good z', 22);
-  if (site != null) {
-    arc(0.0001, Math.max(0.002, site / 100), lvl(site), 9);
-    const [nx, ny] = pt(site / 100);
-    g.append(svgEl('circle', { class: `gknob ${lvl(site)}`, cx: nx, cy: ny, r: 8 }));
-  }
-  svgText(g, cx, cy - 10, site == null ? '–' : String(site), { 'text-anchor': 'middle', class: 'gnum' });
-  svgText(g, cx, cy + 14, t('chScoreSite'), { 'text-anchor': 'middle' });
-  byGroup.forEach(([name, v, n], i) => {
-    const y = 36 + i * 22, row = svgEl('g', { class: 'hitrow' });
-    row.append(svgEl('rect', { x: 300, y: y - 12, width: 250, height: 22, fill: 'transparent' }));
-    svgText(row, 300, y, name.length > 20 ? `${name.slice(0, 19)}…` : name);
-    row.append(svgEl('rect', { class: 'trk', x: 300, y: y + 4, width: 200, height: 6, rx: 3 }), svgEl('rect', { class: `avg ${lvl(v)}`, x: 300, y: y + 4, width: Math.max(2, 2 * v), height: 6, rx: 3 }));
-    svgText(row, 548, y, String(v), { 'text-anchor': 'end', class: 'v' });
-    g.append(row);
-    gb(row, () => [el('strong', { text: name }), tline(`${t('insScore')}: ${v}/100`), tline(`${n} ${t('chMachines')}`)]);
-  });
-  const left = chartCard(t('chHealthTitle'), t('chHealthHint'), site == null ? el('p', { class: 'muted', text: t('chNoScores') }) : gw);
-
-  const act = d.activeSessions ?? 0, dis = d.disconnectedSessions ?? 0, tot = act + dis;
-  let right;
-  if (tot === 0) right = chartCard(t('chStatesTitle'), '', el('p', { class: 'muted', text: t('chNoSessions') }));
-  else {
-    const s = svgEl('svg', { viewBox: '0 0 420 200', class: 'chart2', role: 'img', 'aria-label': t('chStatesTitle') });
-    const { wrap, bind } = chartHost(s), c2x = 100, c2y = 100, rr = 72, parts = [[t('stateActive'), act, 'cat1'], [t('stateDisconnected'), dis, 'cat3']].filter((p) => p[1] > 0);
-    let a = -Math.PI / 2;
-    for (const [name, v, cls] of parts) {
-      const full = parts.length === 1, b = a + (v / tot) * Math.PI * 2, p = (x) => [c2x + rr * Math.cos(x), c2y + rr * Math.sin(x)];
-      const [x0, y0] = p(a), [x1, y1] = p(full ? a + Math.PI * 2 - 0.001 : b - 0.02);
-      const path = svgEl('path', { class: `ring ${cls}`, d: `M${x0},${y0} A${rr},${rr} 0 ${b - a > Math.PI ? 1 : 0} 1 ${x1},${y1}`, fill: 'none', 'stroke-width': 24 });
-      s.append(path); bind(path, () => [el('strong', { text: name }), tline(`${v} ${t('chSessions')} · ${Math.round((v / tot) * 100)} %`)]); a = b;
-    }
-    svgText(s, c2x, c2y + 8, String(tot), { 'text-anchor': 'middle', class: 'gnum' }); svgText(s, c2x, c2y + 28, t('chSessions'), { 'text-anchor': 'middle' });
-    parts.forEach(([name, v, cls], i) => {
-      const y = 70 + i * 34;
-      s.append(svgEl('rect', { class: `slice ${cls}`, x: 210, y: y - 11, width: 13, height: 13, rx: 3 }));
-      svgText(s, 232, y, name); svgText(s, 350, y, String(v), { 'text-anchor': 'end', class: 'v' }); svgText(s, 400, y, `${Math.round((v / tot) * 100)} %`, { 'text-anchor': 'end' });
-    });
-    right = chartCard(t('chStatesTitle'), t('chStatesHint'), wrap);
-  }
-  box.replaceChildren(left, right);
 }
 
 // The logons of the last 7 days as a heat map: weekday against hour of the browser's own time (the current hour is outlined).
@@ -149,7 +69,7 @@ function renderHeat(more) {
     });
   });
   for (let hr = 0; hr < 24; hr += 3) svgText(svg, L + hr * cw + cw / 2, 7 * ch + 17, `${String(hr).padStart(2, '0')}:00`, { 'text-anchor': 'middle' });
-  box.replaceChildren(chartCard(t('chHeatTitle'), t('chHeatHint'), wrap));
+  box.replaceChildren(chartCard('', t('chHeatHint'), wrap));
 }
 
 // Utilisation: bar = average, tick = peak (red from 90 %), CPU and memory per machine.

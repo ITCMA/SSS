@@ -66,17 +66,18 @@ public sealed class EnvironmentService(SssOptions options, IMonitorClient? monit
 
     private bool Demo => demo;
 
-    public async Task<EnvironmentView> GetAsync(CancellationToken ct)
+    public async Task<EnvironmentView> GetAsync(CancellationToken ct, bool fresh = false)
     {
-        if (_cache is { } c && clock.GetUtcNow() - c.At < CacheFor) return c.View;
+        var keep = fresh ? LocationService.MinimumAge : CacheFor;
+        if (_cache is { } c && clock.GetUtcNow() - c.At < keep) return c.View;
         await _gate.WaitAsync(ct);
         try
         {
-            if (_cache is { } c2 && clock.GetUtcNow() - c2.At < CacheFor) return c2.View;
+            if (_cache is { } c2 && clock.GetUtcNow() - c2.At < keep) return c2.View;
             var sessions = demo ? DemoSessions() : monitor is null ? [] : await monitor.GetAllLiveAsync(ct);
-            var view = Build(sessions, Demo ? DemoLocations() : options.Environment.Locations);
+            var view = Build(sessions, Demo ? LocationService.DemoLocations() : options.Environment.Locations);
             IReadOnlyList<AppUsage> apps = demo ? DemoApps() : monitor is null ? [] : await monitor.GetAppUsageAsync(7, 15, ct);
-            IReadOnlyList<MachineInfo> machines = demo ? DemoMachines() : monitor is null ? [] : await monitor.GetMachinesAsync(ct);
+            IReadOnlyList<MachineInfo> machines = demo ? DemoMachines() : monitor is null ? [] : (await monitor.GetMachinesAsync(ct)).Where(m => !m.IsLeftover(clock.GetUtcNow())).ToList();
             IReadOnlyList<IReadOnlyList<DetailItem>> lhc = demo ? [] : monitor is null ? [] : await monitor.GetLhcAsync(ct);
             var trend = demo ? DemoTrend() : monitor is null ? [] : PathTrend(await monitor.GetPathSamplesAsync(clock.GetUtcNow().AddDays(-7), ct), clock.GetUtcNow());
             view = view with { Apps = apps, Machines = GroupMachines(machines), MachineList = machines, Lhc = lhc, Trend = trend };
@@ -101,19 +102,9 @@ public sealed class EnvironmentService(SssOptions options, IMonitorClient? monit
             .GroupBy(s => string.IsNullOrWhiteSpace(s.ClientPlatform) ? "?" : s.ClientPlatform!.Trim())
             .Select(g => new VersionRow("", g.Key, g.Select(Device).Distinct().Count(), g.Count(), false)).OrderByDescending(v => v.Devices));
 
-        var nets = locations.Where(l => l.Name.Length > 0)
-            .SelectMany(l => l.Networks.Select(n => (l.Name, Net: ParseNetwork(n)))).Where(x => x.Net is not null)
-            .Select(x => (x.Name, Net: x.Net!.Value)).OrderByDescending(x => x.Net.PrefixLength).ToList();
-        string Location(MonitorSession s)
-        {
-            if (IPAddress.TryParse(s.ClientAddress, out var ip))
-            {
-                if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-                foreach (var (name, net) in nets) if (net.Contains(ip)) return name;
-            }
-            return "";   // not assigned
-        }
-        var locs = nets.Count == 0 ? [] : sessions.GroupBy(Location)
+        var nets = new NetworkPlaces(locations);
+        string Location(MonitorSession s) => nets.Match(s.ClientAddress)?.Name ?? "";   // empty = not assigned
+        var locs = !nets.Any ? [] : sessions.GroupBy(Location)
             .Select(g => new LocationRow(g.Key, g.Count(), g.Select(Device).Distinct().Count(), g.Select(User).Distinct().Count()))
             .OrderBy(l => l.Name.Length == 0).ThenByDescending(l => l.Sessions).ToList();
 
@@ -125,7 +116,7 @@ public sealed class EnvironmentService(SssOptions options, IMonitorClient? monit
 
         return new EnvironmentView(clock.GetUtcNow(), sessions.Count, sessions.Select(Device).Distinct().Count(), sessions.Select(User).Distinct().Count(),
             versions.Where(v => v.Outdated).Sum(v => v.Sessions), sessions.Count(s => string.IsNullOrWhiteSpace(s.ClientVersion)),
-            sessions.Any(s => !string.IsNullOrWhiteSpace(s.ClientVersion)), nets.Count > 0, versions, locs, Demo, citrixLocs, Paths: Paths(sessions));
+            sessions.Any(s => !string.IsNullOrWhiteSpace(s.ClientVersion)), nets.Any, versions, locs, Demo, citrixLocs, Paths: Paths(sessions));
     }
 
     /// <summary>Direct or through which gateway: a "connected via" host that is neither the client nor the machine is a gateway; no host at all is unknown.</summary>
@@ -139,6 +130,13 @@ public sealed class EnvironmentService(SssOptions options, IMonitorClient? monit
             : (s.ConnectedVia!.Trim(), "gateway");
         return sessions.Select(Of).GroupBy(x => x).Select(g => new PathRow(g.Key.Name, g.Count(), g.Key.Kind))
             .OrderBy(r => r.Kind switch { "gateway" => 0, "direct" => 1, _ => 2 }).ThenByDescending(r => r.Sessions).Take(12).ToList();
+    }
+
+    /// <summary>How one connection came in: "gateway", "direct" or "unknown", with the same rules as <see cref="Paths"/>.</summary>
+    public static string WayOf(string? via, string? client, string? machine)
+    {
+        static string Short(string? h) => (h ?? "").Trim().ToLowerInvariant().Split('.')[0];
+        return string.IsNullOrWhiteSpace(via) ? "unknown" : IsLoopback(via) || Short(via) == Short(client) || Short(via) == Short(machine) ? "direct" : "gateway";
     }
 
     /// <summary>The connections of the last 7 days (UTC days, today last) by path, with the same rules as <see cref="Paths"/>. Empty when no day has a connection.</summary>
@@ -194,13 +192,6 @@ public sealed class EnvironmentService(SssOptions options, IMonitorClient? monit
     ];
 
     // ---- demo data (the built-in demo mode has no Citrix site) --------------------------------------------------------------------------------------------
-    private static LocationOptions[] DemoLocations() =>
-    [
-        new() { Name = "Berlin", Networks = ["10.20.0.0/16"] },
-        new() { Name = "Munich", Networks = ["10.30.0.0/16"] },
-        new() { Name = "Home office (VPN)", Networks = ["10.99.0.0/16"] },
-    ];
-
     private static IReadOnlyList<MonitorSession> DemoSessions()
     {
         var rnd = new Random(42);

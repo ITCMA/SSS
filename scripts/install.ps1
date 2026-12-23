@@ -137,6 +137,10 @@ if ($Uninstall) {
         Clear-WebConfiguration -Filter '/system.webServer/security/authentication' -PSPath 'MACHINE/WEBROOT/APPHOST' -Location "$SiteName/$AppPath/healthz" -ErrorAction Stop
         Ok 'Removed the anonymous /healthz rule'
     } catch { }
+    try {
+        Clear-WebConfiguration -Filter '/system.webServer/security/authentication' -PSPath 'MACHINE/WEBROOT/APPHOST' -Location "$SiteName/$AppPath/metrics" -ErrorAction Stop
+        Ok 'Removed the anonymous /metrics rule'
+    } catch { }
     Write-Host "Files, sss.config.json and audit logs in $PhysicalPath were kept. Delete the folder manually if you no longer need them."
     return
 }
@@ -225,6 +229,8 @@ elseif (-not (Test-Path $configPath)) {
         }
         if ($Discovery -and $Controllers.Count -gt 0) { $cfg.Sss.Citrix.Discovery = @{ Enabled = $true } }
         if ($AuditShare) { $cfg.Sss.Audit = @{ PerServerFiles = $true; Sinks = @{ Unc = @(@{ Path = $AuditShare }) } } }
+        # all data protection options, with their defaults, so that they are easy to find (docs/CONFIGURATION.md)
+        $cfg.Sss.Privacy = [ordered]@{ UserNamesInInsights = $true; UserNamesOnMap = $true; UserNamesInTrend = $true; TrendUserDays = 90; TrendMinPeople = 1 }
         $json = ConvertTo-Json -InputObject $cfg -Depth 6
         [System.IO.File]::WriteAllText($configPath, $json, (New-Object System.Text.UTF8Encoding($false)))
         Ok "Wrote $configPath"

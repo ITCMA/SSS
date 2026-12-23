@@ -261,11 +261,14 @@ function actions(s, logoffBtn, live = false) {
   return box;
 }
 
+// The machine without its domain, which only takes up room in the tables; the full name is the tooltip.
+const hostName = (m) => el('span', { text: (m ?? '').split('.')[0], ...(m ? { title: m } : {}) });
+
 // Device and address, the Workspace app version when Citrix delivers it, and a hint when the own client is older than the minimum version.
 function clientCell(s) {
-  const box = el('span', {}, `${s.clientName ?? '–'}${s.clientAddress ? ` (${s.clientAddress})` : ''}`);
+  const box = el('span', {}, `${s.clientName ?? '–'} `, s.clientAddress ? el('span', { class: s.clientAddress.length < 16 ? 'nobr' : '', text: `(${s.clientAddress})` }) : '');
   if (s.clientVersion) box.append(el('small', { class: 'block', text: t('clientVersion', { v: s.clientVersion, p: s.clientPlatform ? ` · ${s.clientPlatform}` : '' }) }));
-  if (s.clientOutdated) box.append(el('small', { class: 'block state-disconnected', text: `⚠ ${t('clientOutdated')}` }));
+  if (s.clientOutdated) box.append(el('small', { class: 'block state-disconnected', text: `⚠ ${t(state.view === 'mine' ? 'clientOutdated' : 'clientOutdatedHd')}` }));
   return box;
 }
 
@@ -304,11 +307,20 @@ function liveCards(live) {
         el('span', { class: `state-${s.state}`, text: ` ${t(s.state === 'active' ? 'stateActive' : 'stateDisconnected')}` })),
       qualityCell(s.quality, true, vdaSample(s)),
       el('div', { class: 'rowactions' }, logoff),
-      el('details', {}, el('summary', { text: t('details') }),
+      keepOpen(el('details', {}, el('summary', { text: t('details') }),
         el('dl', { class: 'facts' }, row('colGroup', s.deliveryGroup), row('colMachine', s.machine), row('colStarted', fmtDate(s.startTime)),
           row('colDuration', fmtDur(durationOf(s))), row('colIdle', s.idleSeconds == null ? '' : fmtDur(s.idleSeconds)),
-          row('colClient', [s.clientName, s.clientAddress && `(${s.clientAddress})`].filter(Boolean).join(' ')))));
+          row('colClient', [s.clientName, s.clientAddress && `(${s.clientAddress})`].filter(Boolean).join(' ')))), `card:${s.uid}`));
   })];
+}
+
+// The page rebuilds its parts at every refresh. What somebody has opened stays open: the choice is kept here under a name and given to the new element.
+const opened = new Map();
+function keepOpen(details, key, open = false) {
+  details.open = opened.get(key) ?? open;
+  // only a real click counts as a choice (the event also fires when the page sets the state itself)
+  details.querySelector('summary')?.addEventListener('click', () => opened.set(key, !details.open));
+  return details;
 }
 
 function render() { keepFocus(renderTables); }
@@ -334,7 +346,7 @@ function renderTables() {
     return el('tr', {},
       resCell(s),
       cell(t('colGroup'), s.deliveryGroup),
-      cell(t('colMachine'), s.machine),
+      cell(t('colMachine'), hostName(s.machine)),
       cell(t('colState'), el('span', { class: `state-${s.state}`, text: t(s.state === 'active' ? 'stateActive' : 'stateDisconnected') })),
       cell(t('colStarted'), fmtDate(s.startTime)),
       cell(t('colDuration'), fmtDur(durationOf(s))),
@@ -354,7 +366,7 @@ function renderTables() {
   hb.replaceChildren(...hist.map((s) => el('tr', {},
     resCell(s),
     cell(t('colGroup'), s.deliveryGroup),
-    cell(t('colMachine'), s.machine),
+    cell(t('colMachine'), hostName(s.machine)),
     cell(t('colStarted'), fmtDate(s.startTime)),
     cell(t('colEnded'), fmtDate(s.endTime)),
     cell(t('colDuration'), fmtDur(durationOf(s))),
@@ -371,8 +383,10 @@ function renderTables() {
   $('updated').textContent = t('lastUpdated', { time: new Intl.DateTimeFormat(state.lang, { timeStyle: 'medium' }).format(new Date(state.data.generatedAt)) });
   $('export').href = `api/sessions.csv?range=${encodeURIComponent(state.range)}`;
   $('export').hidden = state.view !== 'mine';
+  $('report-open').hidden = !(state.reports && state.view === 'mine');
   renderOverlap();
   loadUserSummary();
+  loadUserPlaces().catch(() => {});
 }
 
 // ---------- parallel sessions ----------
@@ -417,15 +431,20 @@ function renderOverlap() {
       el('h3', { text: `${t('ovGroupHead', { from: ovTime(g.from), to: g.ongoing ? t('ovNow') : ovTime(g.to), peak: g.peak, duration: fmtMin(g.seconds) })}${g.ongoing ? ` · ${t('ovOngoingShort')}` : ''}` }),
       ovTimeline(g))),
     ov.groupCount > ov.groups.length ? el('p', { class: 'muted', text: t('ovMore', { n: ov.groups.length, total: ov.groupCount }) }) : null);
-  const toggle = (label, target) => {
-    const b = el('button', { type: 'button', text: label, 'aria-expanded': 'false' });
-    b.addEventListener('click', () => { const open = target.hidden; target.hidden = !open; b.setAttribute('aria-expanded', String(open)); });
+  const who = hd ? state.target?.sid : 'mine';
+  const toggle = (label, target, part) => {
+    const key = `ov:${who}:${part}`, b = el('button', { type: 'button', text: label });
+    const show = (open) => { target.hidden = !open; b.setAttribute('aria-expanded', String(open)); };
+    b.addEventListener('click', () => { opened.set(key, target.hidden); show(target.hidden); });
+    show(opened.get(key) ?? false);
     return b;
   };
+  const hadFocus = [...box.querySelectorAll('button')].indexOf(document.activeElement);
   box.className = `overlap ${ov.sameGroup ? 'warn' : 'note'}`;
   box.replaceChildren(el('div', { class: 'ovicon', 'aria-hidden': 'true', text: ov.sameGroup ? '▲' : 'ℹ' }),
-    el('div', { class: 'ovbody' }, head, lead, el('div', { class: 'ovactions' }, toggle(t('ovDetails'), detail), toggle(t('ovWhy'), why)), why, detail));
+    el('div', { class: 'ovbody' }, head, lead, el('div', { class: 'ovactions' }, toggle(t('ovDetails'), detail, 'detail'), toggle(t('ovWhy'), why, 'why')), why, detail));
   box.hidden = false;
+  if (hadFocus >= 0) box.querySelectorAll('button')[hadFocus]?.focus();
 }
 
 function renderOverlapList(more) {
@@ -518,7 +537,7 @@ function renderHdTable() {
       cell(t('colUser'), h.userName),
       resCell(s),
       cell(t('colGroup'), s.deliveryGroup),
-      cell(t('colMachine'), s.machine),
+      cell(t('colMachine'), hostName(s.machine)),
       cell(t('colState'), el('span', { class: `state-${s.state}`, text: t(s.state === 'active' ? 'stateActive' : 'stateDisconnected') })),
       cell(t('colStarted'), fmtDate(s.startTime)),
       cell(t('colClient'), clientCell(s)),
@@ -536,12 +555,14 @@ async function loadHdList() {
   if (r.status === 429) { setStatus(t('rateLimited'), true); return; }
   if (!r.ok) throw new Error(String(r.status));
   state.hdLive = await r.json();
+  loaded();
   renderHd();
+  loadReports().catch(() => {});
   $('updated').textContent = t('lastUpdated', { time: new Intl.DateTimeFormat(state.lang, { timeStyle: 'medium' }).format(new Date()) });
 }
 
 async function searchUsers(q) {
-  const list = $('hd-users');
+  const list = $('hd-users'), seq = state.searchSeq = (state.searchSeq ?? 0) + 1;
   list.replaceChildren();
   $('hd-nousers').hidden = true;
   try {
@@ -550,6 +571,7 @@ async function searchUsers(q) {
     if (r.status === 503) { setStatus(t('unavailable'), true); return; }
     if (!r.ok) throw new Error(String(r.status));
     const users = await r.json();
+    if (seq !== state.searchSeq) return;   // a later search was faster
     list.replaceChildren(...users.map((u) => {
       const b = el('button', { type: 'button', text: u.name });
       if (u.hasLiveSession) b.append(el('small', { text: t('hdLiveBadge') }));
@@ -576,6 +598,7 @@ async function logoffHd(scope, uids, question) {
     if (r.status === 429) { setStatus(t('rateLimited'), true); return; }
     if (!r.ok) throw new Error(String(r.status));
     const res = await r.json();
+    followUp();
     setStatus(res.rejected.length ? t('partial', { n: res.loggedOff.length, m: res.rejected.length }) : t('done', { n: res.loggedOff.length }));
   } catch {
     state.csrf = null;
@@ -591,7 +614,7 @@ const logoffSelected = (s, question) => state.view === 'hduser'
 // ---------- status page (helpdesk) ----------
 const CHECK_LABEL = { version: 'stVersion', provider: 'stProvider', identity: 'stIdentity', uptime: 'stUptime', audit: 'stAudit', config: 'stConfig',
   helpdesk: 'stHelpdesk', 'processes-role': 'stProcessesRole', broker: 'stBroker', monitor: 'stMonitor', 'monitor-https': 'stMonitorHttps',
-  controllers: 'stControllers', controller: 'stController', sink: 'stSink', instances: 'stInstances', instance: 'stInstance' };
+  controllers: 'stControllers', controller: 'stController', 'monitor-data': 'stMonitorData', notify: 'stNotify', sink: 'stSink', instances: 'stInstances', instance: 'stInstance' };
 
 async function loadSys() {
   const r = await fetch('api/helpdesk/status', { credentials: 'same-origin' });
@@ -599,6 +622,7 @@ async function loadSys() {
   if (r.status === 429) { setStatus(t('rateLimited'), true); return; }
   if (!r.ok) throw new Error(String(r.status));
   const checks = await r.json();
+  loaded();
   const tr = el('tr', {}, el('th', { scope: 'col', text: t('colCheck') }), el('th', { scope: 'col', text: t('colResult') }), el('th', { scope: 'col', text: '' }));
   $('sys-table').tHead.replaceChildren(tr);
   $('sys-table').tBodies[0].replaceChildren(...checks.map((c) => {
@@ -644,18 +668,19 @@ function renderCfg() {
 // ---------- environment (admin): client versions and locations ----------
 // A horizontal bar for one row; the width is the share of the largest value.
 function shareBar(value, max, bad = false) {
-  const W = 120, svg = svgEl('svg', { viewBox: `0 0 ${W} 12`, width: String(W), height: '12', 'aria-hidden': 'true' });
+  const W = 120, svg = svgEl('svg', { viewBox: `0 0 ${W} 12`, preserveAspectRatio: 'xMinYMid meet', width: String(W), height: '12', 'aria-hidden': 'true' });
   svg.append(svgEl('rect', { class: bad ? 'bar barbad' : 'bar', x: '0', y: '1', width: String(Math.max(2, W * value / Math.max(1, max))), height: '10', rx: '2' }));
   return svg;
 }
 
 async function loadEnv() {
-  const r = await fetch('api/helpdesk/environment', { credentials: 'same-origin' });
+  const r = await fetch(freshly('api/helpdesk/environment'), { credentials: 'same-origin' });
   if (r.status === 403) { state.caps.admin = false; syncTabs(); showView('mine'); return; }
   if (r.status === 429) { setStatus(t('rateLimited'), true); return; }
   if (r.status === 503) { setStatus(t('unavailable'), true); return; }
   if (!r.ok) throw new Error(String(r.status));
   renderEnv(await r.json());
+  loaded();
 }
 
 // ---------- small charts for the Environment tab ----------
@@ -822,26 +847,126 @@ function findingAction(f) {
 }
 
 async function loadInsights() {
-  const r = await fetch('api/helpdesk/insights', { credentials: 'same-origin' });
+  const r = await fetch(freshly('api/helpdesk/insights'), { credentials: 'same-origin' });
   if (r.status === 403) { showView('mine'); return; }
   if (r.status === 429) { setStatus(t('rateLimited'), true); return; }
   if (r.status === 503) { setStatus(t('unavailable'), true); return; }
   if (!r.ok) throw new Error(String(r.status));
-  renderInsights(await r.json());
-  loadMore().catch(() => {});
+  records.clear();
+  state.insFailing = new Set();
+  const d = await r.json();
+  loaded();
+  renderInsights(d);
+  await Promise.all([loadRecords('faults'), loadRecords('failures'), loadMore(), loadTrend()].map((p) => p.catch(() => {})));
+}
+
+// What is different today: whole sentences, so nobody has to read it out of the charts. The server compares with the days before, up to the same time of day.
+function renderToday(d) {
+  const list = $('ins-today'), note = $('ins-today-note');
+  if (!d) { list.replaceChildren(); note.textContent = t('todayFailed'); return; }
+  const SIGN = { warn: '▲', info: 'ℹ', good: '✔' }, SHOW = { logonTime: 'ins-groups', logons: 'ins-day', faults: 'ins-crash', failures: 'ins-fail' };
+  const text = (c) => {
+    const pct = c.usual > 0 ? Math.round((Math.abs(c.now - c.usual) / c.usual) * 100) : 0, key = { logonTime: c.now > c.usual ? 'todaySlower' : 'todayFaster', logons: c.now > c.usual ? 'todayMore' : 'todayFewer', faults: 'todayFaults', failures: 'todayFailures' }[c.kind];
+    const where = [c.machine?.split('.')[0], c.group, c.name].filter(Boolean).join(', ');
+    return t(key, { now: c.now, usual: c.usual, pct }) + (where ? ` ${t('todayWhere', { where })}` : '');
+  };
+  list.replaceChildren(...d.changes.map((c) => {
+    const b = el('button', { type: 'button', text: t('todayShow'), 'aria-label': `${t('todayShow')}: ${text(c)}` });
+    b.addEventListener('click', () => (c.machine ? openMachine(c.machine) : $(SHOW[c.kind]).scrollIntoView({ behavior: 'smooth', block: 'start' })));
+    return el('li', { class: `finding ${c.severity}` }, el('span', { class: 'sym', 'aria-hidden': 'true', text: SIGN[c.severity] ?? 'ℹ' }), el('span', { class: 'grow', text: text(c) }), b);
+  }), ...(d.checked.length && !d.changes.length ? [el('li', { class: 'finding good' }, el('span', { class: 'sym', 'aria-hidden': 'true', text: '✔' }), el('span', { class: 'grow', text: t('todaySame') }))] : []));
+  note.textContent = d.checked.length ? t('todayNote', { days: d.days, list: d.checked.map((k) => t(`today_${k}`)).join(', ') }) : t('todayTooFew', { n: d.logons });
+}
+
+// The site over a week, a month or a quarter against the time before. The figures per day are kept by SSS, because the Monitor deletes its data after a while.
+const TREND_DAYS = [7, 30, 90];
+function trendDays() {
+  let saved = null; try { saved = Number(localStorage.getItem('sss.trend')); } catch { /* no storage */ }
+  return state.trendDays ??= TREND_DAYS.includes(saved) ? saved : 7;
+}
+
+async function loadTrend() {
+  const n = trendDays();
+  $('trend-periods').replaceChildren(...TREND_DAYS.map((d) => {
+    const b = el('button', { type: 'button', text: t('trendDays', { n: d }), 'aria-pressed': String(d === n) });
+    b.addEventListener('click', () => { state.trendDays = d; try { localStorage.setItem('sss.trend', String(d)); } catch { /* no storage */ } loadTrend().catch(() => {}); });
+    return b;
+  }));
+  const r = await fetch(`api/helpdesk/insights/trend?days=${n}`, { credentials: 'same-origin' });
+  if (n !== trendDays()) return;   // another period was chosen meanwhile
+  $('ins-trend').hidden = r.status === 404;   // switched off in the configuration
+  if (r.status === 404) return;
+  if (!r.ok) { $('trend-verdict').textContent = t('todayFailed'); $('trend-table').hidden = true; $('trend-movers').replaceChildren(); $('trend-people').replaceChildren(); $('trend-note').textContent = ''; return; }
+  renderTrend(await r.json());
+}
+
+function renderTrend(d) {
+  const num = (v) => new Intl.NumberFormat(state.lang, { maximumFractionDigits: 1 }).format(v);
+  const UNIT = { logon: ' s', faults: '', failures: '', availability: ' %', cpu: ' %', memory: ' %', logons: '', away: ' h' };
+  const val = (k, v) => (v == null ? '–' : `${num(v)}${UNIT[k]}`);
+  // times and counts change in percent, percentages in points
+  const diff = (r) => {
+    if (r.now == null || r.before == null) return '';
+    const sign = r.now > r.before ? '+' : '−', by = Math.abs(r.now - r.before);
+    if (['availability', 'cpu', 'memory'].includes(r.kind)) return `${sign}${num(by)} ${t('trendPoints')}`;
+    return r.before > 0 ? `${sign}${Math.round((by / r.before) * 100)} %` : `${sign}${num(by)}`;
+  };
+  const STATE = { good: ['✔', 'state-active', 'insHealthGood'], warn: ['▲', 'state-disconnected', 'insGcAttention'], crit: ['✖', 'state-disconnected', 'insHealthCrit'] };
+  const DIR = { better: ['✔', 'state-active'], worse: ['▲', 'state-disconnected'] };
+  const names = (dir) => d.rows.filter((r) => r.direction === dir).map((r) => `${t(`trend_${r.kind}`)} (${diff(r)})`).join(', ');
+  const worse = names('worse'), better = names('better'), compared = d.rows.some((r) => !['unknown'].includes(r.direction));
+  $('trend-verdict').replaceChildren(...(d.verdict === 'few' ? [t('trendFew')] : [
+    el('strong', { class: STATE[d.verdict][1], text: `${STATE[d.verdict][0]} ${t(`trendIs_${d.verdict}`)}` }), ' ',
+    !compared ? t('trendNoBefore', { n: d.days }) : [worse && t('trendWorse', { list: worse }), better && t('trendBetter', { list: better }), !worse && !better && t('trendSame', { n: d.days })].filter(Boolean).join(' ')]));
+  const table = $('trend-table'), rows = d.rows.filter((r) => r.now != null);
+  table.hidden = rows.length === 0;
+  table.tHead.replaceChildren(el('tr', {}, ...[t('trendCol'), t('colState'), t('trendNow', { n: d.days }), t('trendBefore', { n: d.days }), t('trendChange'), t('insTrend_course')].map((x) => el('th', { scope: 'col', text: x }))));
+  table.tBodies[0].replaceChildren(...rows.map((r) => {
+    const st = STATE[r.state], dir = DIR[r.direction];
+    return el('tr', {},
+      cell(t('trendCol'), el('span', {}, t(`trend_${r.kind}`), el('small', { class: 'muted why', text: t(`trendHint_${r.kind}`) }))),
+      cell(t('colState'), st ? el('span', { class: st[1], text: `${st[0]} ${t(st[2])}` }) : '–'),
+      cell(t('trendNow', { n: d.days }), el('strong', { text: val(r.kind, r.now) })),
+      cell(t('trendBefore', { n: d.days }), val(r.kind, r.before)),
+      cell(t('trendChange'), r.direction === 'unknown' ? t('trendUnknown') : el('span', dir ? { class: dir[1], text: `${dir[0]} ${t(`trendDir_${r.direction}`)} (${diff(r)})` } : { text: r.direction === 'same' ? t('trendDir_same') : `${t(`trendDir_${r.direction}`)} (${diff(r)})` })),
+      cell(t('insTrend_course'), sparkline(r.daily, r.state === 'warn' || r.state === 'crit', UNIT[r.kind], ['faults', 'failures'].includes(r.kind) ? 0.5 : 1)));
+  }));
+  const side = (title, list) => (list.length ? [el('div', {}, el('h4', { text: title }), el('ul', {}, ...list.map((m) => {
+    let name = m.group;
+    if (m.machine) { name = el('button', { type: 'button', class: 'linkish', text: m.machine.split('.')[0], title: m.machine }); name.addEventListener('click', () => openMachine(m.machine)); }
+    return el('li', {}, name, `: ${t(`trend_${m.kind}`)} ${t('trendFromTo', { from: val(m.kind, m.before), to: val(m.kind, m.now) })}`);
+  })))] : []);
+  $('trend-movers').replaceChildren(...side(t('trendMoversWorse'), d.movers.filter((m) => !m.better)), ...side(t('trendMoversBetter'), d.movers.filter((m) => m.better)));
+  // null = the configuration says that nothing is kept about users
+  $('trend-people').replaceChildren(...(d.people?.length ? [el('div', {}, el('h4', { text: t('trendPeople') }), el('ul', {}, ...d.people.map((p) => {
+    let name = p.name;
+    if (p.sid) { name = el('button', { type: 'button', class: 'linkish', text: p.name }); name.addEventListener('click', () => openUser(p.sid, p.name)); }
+    const what = [p.slowDays && t('trendSlowDays', { n: p.slowDays, s: p.slowestSeconds }), p.failures && t('trendFailuresN', { n: p.failures }), p.crashes && t('trendCrashesN', { n: p.crashes })].filter(Boolean).join(', ');
+    return el('li', {}, name, `: ${t('trendOnDays', { n: p.days })} – ${what}`);
+  })))] : []));
+  const missing = d.rows.filter((r) => r.now == null).map((r) => t(`trend_${r.kind}`)).join(', ');
+  $('trend-note').textContent = [t('trendNote', { now: d.daysNow, before: d.daysBefore, n: d.days, stored: d.stored }), t(d.userDays ? 'trendUsersKept' : 'trendUsersOff', { n: d.userDays }), missing && d.verdict !== 'few' ? t('trendMissing', { list: missing }) : ''].filter(Boolean).join(' ');
+}
+
+// What the Monitor did not answer: an empty list below must not be read as "nothing happened".
+function insMissing(kinds) {
+  for (const k of kinds ?? []) state.insFailing.add(k);
+  const p = $('ins-missing');
+  p.hidden = state.insFailing.size === 0;
+  p.textContent = p.hidden ? '' : `▲ ${t('insMissing', { list: [...state.insFailing].map((k) => t(`fail_${k}`)).join(', ') })}`;
 }
 
 // The average logon time of the last days as a small curve (gaps for days without sessions).
-function sparkline(values, bad) {
+function sparkline(values, bad, unit = ' s', minSpan = 1) {
   const v = (values ?? []).map((x) => (x == null ? null : x)), known = v.filter((x) => x != null);
   const W = 90, H = 24, svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, width: String(W), height: String(H), role: 'img', 'aria-label': t('insTrend') });
   if (known.length < 2) return svg;
-  const max = Math.max(...known), min = Math.min(...known), span = Math.max(1, max - min);
+  const max = Math.max(...known), min = Math.min(...known), span = Math.max(minSpan, max - min);
   const pts = v.map((x, i) => (x == null ? null : [(i / (v.length - 1)) * (W - 6) + 3, H - 4 - ((x - min) / span) * (H - 8)]));
   svg.append(svgEl('polyline', { class: `spark${bad ? ' bad' : ''}`, fill: 'none', points: pts.filter(Boolean).map((p) => p.join(',')).join(' ') }));
   const last = [...pts].reverse().find(Boolean);
   svg.append(svgEl('circle', { class: `sparkdot${bad ? ' bad' : ''}`, cx: last[0], cy: last[1], r: 2.5 }));
-  const tip = svgEl('title'); tip.textContent = v.map((x) => (x == null ? '–' : `${x} s`)).join(' → '); svg.append(tip);
+  const tip = svgEl('title'); tip.textContent = v.map((x) => (x == null ? '–' : `${x}${unit}`)).join(' → '); svg.append(tip);
   return svg;
 }
 
@@ -849,11 +974,19 @@ function sparkline(values, bad) {
 const recState = { faults: { hours: 24, data: null }, failures: { hours: 24, data: null } };
 const fmtTime = (iso) => (iso ? new Intl.DateTimeFormat(state.lang, { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(iso)) : '');
 
+// The same records are needed in several places of the page: asked for once per refresh.
+const records = new Map();
+function fetchRecords(kind, hours) {
+  const key = `${kind}|${hours}`;
+  if (!records.has(key)) records.set(key, fetch(`api/helpdesk/insights/records?kind=${kind}&hours=${hours}`, { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)));
+  return records.get(key);
+}
+
 async function loadRecords(kind) {
-  const st = recState[kind], table = $(`ins-${kind}`);
-  const r = await fetch(`api/helpdesk/insights/records?kind=${kind}&hours=${st.hours}`, { credentials: 'same-origin' });
-  if (!r.ok) { st.data = null; renderRecords(kind); return; }
-  st.data = await r.json();
+  const st = recState[kind], hours = st.hours, data = await fetchRecords(kind, hours);
+  if (hours !== st.hours) return;   // another period was chosen meanwhile
+  st.data = data;
+  if (!data || data.failed) insMissing([kind]);
   renderRecords(kind);
 }
 
@@ -870,6 +1003,7 @@ function renderRecords(kind) {
   }));
   table.hidden = sum.length === 0;
   $(`ins-${kind}-none`).hidden = sum.length > 0;
+  $(`ins-${kind}-none`).textContent = t(!st.data || st.data.failed ? 'insRecFailed' : 'insRecNone');
   // how many of the machines are affected, so "3 of 15" is stated and not guessed
   let note = $(`ins-${kind}-note`);
   if (!note) { note = el('p', { id: `ins-${kind}-note`, class: 'muted' }); table.closest('.table-wrap').after(note); }
@@ -904,10 +1038,11 @@ function renderDisconnected(rows) {
     const b = el('button', { type: 'button', text: t('insOpenUser'), 'aria-label': `${t('insOpenUser')}: ${r.user}` });
     b.addEventListener('click', () => openUser(r.userSid, r.user));
     return el('tr', {}, cell(t('insUser'), r.user), cell(t('colResource'), r.application), cell(t('colMachine'), r.machine), cell(t('colGroup'), r.group),
-      cell(t('insSince'), el('span', { class: r.hours >= 4 ? 'state-disconnected' : '', text: r.since ? `${fmtTime(r.since)} (${t('insHours', { n: r.hours })})` : '' })), cell(t('colAction'), b));
+      cell(t('insSince'), el('span', { class: r.hours >= 4 ? 'state-disconnected' : '', text: r.since ? `${fmtTime(r.since)} (${t('insHours', { n: r.hours })})` : '' })), cell(t('colAction'), r.userSid ? b : ''));
   }));
   table.hidden = rows.length === 0;
   $('ins-disc-none').hidden = rows.length > 0;
+  $('ins-disc-n').textContent = rows.length ? `(${rows.length})` : '';
 }
 
 // A row of buttons instead of a drop-down (like the period switch of Director); the hidden select keeps the value and the existing handlers.
@@ -926,36 +1061,24 @@ function renderInsights(d) {
   state.groups = d.groups;
   for (const o of document.querySelectorAll('.ins-hours option')) o.textContent = t('insLastHours', { n: o.value });
   for (const sel of document.querySelectorAll('.ins-hours')) segmented(sel);
-  $('ins-asof').textContent = t('envAsOf', { time: fmtDate(d.at) });
+  insMissing(d.failing);
+  state.sessionsNow = { all: d.liveSessions, active: d.activeSessions ?? 0, disconnected: d.disconnectedSessions ?? 0 };
   renderDisconnected(d.disconnected ?? []);
-  loadRecords('faults').catch(() => {});
-  loadRecords('failures').catch(() => {});
-  $('ins-findings').replaceChildren(...d.findings.map((f) => {
+  const line = (f) => {
     const [sym, cls] = SEV[f.severity] ?? SEV.info;
-    return el('li', { class: `finding ${cls}` }, el('span', { class: 'sym', 'aria-hidden': 'true', text: sym }),
-      el('span', { class: 'grow', text: insightText(f) }), findingAction(f) ?? '');
-  }));
-  $('ins-none').hidden = d.findings.length > 0;
+    return el('li', { class: `finding ${cls}` }, el('span', { class: 'sym', 'aria-hidden': 'true', text: sym }), el('span', { class: 'grow', text: insightText(f) }), findingAction(f) ?? '');
+  };
+  // problems are always visible, notes (nothing has to be done today) are one click away
+  const problems = d.findings.filter((f) => f.severity !== 'info'), notes = d.findings.filter((f) => f.severity === 'info');
+  $('ins-findings').replaceChildren(...problems.map(line));
+  $('ins-none').hidden = problems.length > 0;
+  $('ins-hints').hidden = notes.length === 0;
+  $('ins-hints').querySelector('summary').textContent = t('insHints', { n: notes.length });
+  $('ins-hintlist').replaceChildren(...notes.map(line));
 
-  renderGroupBars(d.groups);
-  renderHealth(d);
-  const maxG = Math.max(1, ...d.groups.map((g) => g.avgSeconds));
-  $('ins-groups').tHead.replaceChildren(el('tr', {}, ...['colGroup', 'colSessions', 'insAvg', 'insMedian', 'insP90', 'insTrend', 'colShare'].map((k) => el('th', { scope: 'col', text: t(k) }))));
-  // a group with only a few sessions is shown, but not rated
-  $('ins-groups').tBodies[0].replaceChildren(...d.groups.map((g) => el('tr', { class: g.sessions < 5 ? 'few' : '' },
-    cell(t('colGroup'), g.sessions < 5 ? `${g.group} (${t('insFew')})` : g.group), cell(t('colSessions'), String(g.sessions)), cell(t('insAvg'), `${g.avgSeconds} s`), cell(t('insMedian'), `${g.medianSeconds} s`),
-    cell(t('insP90'), `${g.p90Seconds} s`), cell(t('insTrend'), sparkline(g.daily, g.sessions >= 5 && g.avgSeconds >= (state.quality?.logonWarnSeconds ?? 45))),
-    cell(t('colShare'), shareBar(g.avgSeconds, maxG, g.sessions >= 5 && g.avgSeconds >= (state.quality?.logonWarnSeconds ?? 45))))));
-  $('ins-groups').hidden = d.groups.length === 0;
-  // the days of each group as lines in one chart (the small curves in the table show the same without axes)
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const lines = d.groups.filter((g) => g.sessions >= 5).slice(0, 4).map((g) => ({ name: g.group, unit: 's',
-    points: g.daily.map((v, i) => (v == null ? null : [today.getTime() - (g.daily.length - 1 - i) * 86400000, v])).filter(Boolean) })).filter((x) => x.points.length > 1);
-  const q = state.quality;
-  $('ins-grouptrend').replaceChildren(...(lines.length ? [chart(t('insTrendTitle'), lines, q ? { width: 1000, height: 170, lines: [{ y: q.logonWarnSeconds, cls: 'warn', label: `${t('healthWarning')} ${q.logonWarnSeconds} s` }] } : { width: 1000, height: 170 })] : []));
-
-  const HEALTH = { crit: ['✖', 'state-disconnected', 'insHealthCrit'], warn: ['▲', 'state-disconnected', 'insHealthWarn'], good: ['✔', 'state-active', 'insHealthGood'], info: ['ℹ', '', 'insHealthMaint'], off: ['○', '', 'insHealthOff'] };
   state.machines = d.machines;
+  state.leftovers = d.leftovers ?? [];
+  renderGroups([], []);
   if (state.tilesInit === undefined) {
     // tiles are on for a small site and off for a big one, unless the choice was made before
     let saved = null; try { saved = localStorage.getItem('sss.tiles'); } catch { /* no storage */ }
@@ -982,6 +1105,8 @@ function renderMachines() {
   const all = state.machines ?? [], list = all.filter(machineMatches);
   $('ins-mcount').textContent = t('insMachinesShown', { n: list.length, m: all.length });
   $('ins-machines-wrap').hidden = all.length === 0;
+  $('ins-leftovers').hidden = !state.leftovers?.length;
+  $('ins-leftovers').textContent = state.leftovers?.length ? t('insLeftovers', { names: state.leftovers.map((n) => n.split('.')[0]).join(', ') }) : '';
   // table
   $('ins-machines').tHead.replaceChildren(el('tr', {}, ...['colMachine', 'colGroup', 'colState', 'insLoad', 'colSessions', 'insUptime', 'insScore', 'colAction'].map((k) => el('th', { scope: 'col', text: t(k) }))));
   $('ins-machines').tBodies[0].replaceChildren(...list.map((m) => {
@@ -1005,7 +1130,7 @@ function renderMachines() {
   const filtering = !!$('ins-mq').value || $('ins-mprob').checked;
   $('ins-tiles').replaceChildren(...[...groups].map(([g, ms]) => {
     const bad = ms.filter((m) => m.health === 'crit').length, warn = ms.filter((m) => m.health === 'warn').length;
-    const sum = el('summary', {}, el('strong', { text: g || '?' }), el('span', { class: 'muted', text: ` (${ms.length})` }),
+    const sum = el('summary', {}, el('strong', { text: g || t('insNoGroup') }), el('span', { class: 'muted', text: ` (${ms.length})` }),
       bad ? el('span', { class: 'state-disconnected', text: ` ✖ ${bad}` }) : '', warn ? el('span', { class: 'state-disconnected', text: ` ▲ ${warn}` }) : '');
     const grid = el('div', { class: 'mtiles', role: 'list' }, ...ms.map((m) => {
       const [sym, cls, key] = MHEALTH[m.health] ?? MHEALTH.off;
@@ -1018,8 +1143,8 @@ function renderMachines() {
       return b;
     }));
     const det = el('details', { class: 'mgroup' }, sum, grid);
-    if (filtering || bad || warn || groups.size === 1) det.open = true;
-    return det;
+    if (filtering) { det.open = true; return det; }
+    return keepOpen(det, `mgroup:${g}`, bad > 0 || warn > 0 || groups.size === 1);
   }));
 }
 
@@ -1030,28 +1155,46 @@ function scoreCell(score) {
   return el('span', { class: cls, text: `${sym} ${score}` });
 }
 
-// One card per delivery group: the worst of logon time, machines, crashes and failures decides the light; every line names its own reason.
-function renderGroupCards(faults, failures) {
-  const q = state.quality ?? { logonWarnSeconds: 45, logonCritSeconds: 90 }, rank = { good: 0, warn: 1, crit: 2 };
+// One row per delivery group with everything that says how it is doing. The worst of logon time, machines, crashes and failures decides the state, and the
+// reason is written next to it.
+function renderGroups(faults, failures) {
+  const q = state.quality ?? { logonWarnSeconds: 45, logonCritSeconds: 90 }, rank = { good: 0, warn: 1, crit: 2 }, limit = q.logonWarnSeconds;
   const names = new Set([...(state.groups ?? []).map((g) => g.group), ...(state.machines ?? []).map((m) => m.group).filter(Boolean)]);
   const lvl = (v, warn, crit) => (v >= crit ? 'crit' : v >= warn ? 'warn' : 'good');
-  const mark = { good: ['✔', 'state-active'], warn: ['▲', 'state-disconnected'], crit: ['✖', 'state-disconnected'] };
-  const cards = [...names].map((g) => {
-    const lg = (state.groups ?? []).find((x) => x.group === g), ms = (state.machines ?? []).filter((m) => m.group === g);
-    const crashes = faults.filter((r) => r.group === g).length, fails = failures.filter((r) => r.group === g).length;
+  const mark = { good: ['✔', 'state-active', 'insHealthGood'], warn: ['▲', 'state-disconnected', 'insGcAttention'], crit: ['✖', 'state-disconnected', 'insHealthCrit'] };
+  const scale = Math.max(limit * 1.4, ...(state.groups ?? []).map((g) => g.p90Seconds));
+  const rows = [...names].map((g) => {
+    const lg = (state.groups ?? []).find((x) => x.group === g), ms = (state.machines ?? []).filter((m) => m.group === g), rated = lg && lg.sessions >= 5;
+    const crashes = faults.filter((r) => r.group === g).length, fails = failures.filter((r) => r.group === g).length, bad = ms.filter((m) => ['crit', 'warn'].includes(m.health)).length;
     const parts = [
-      lg && lg.sessions >= 5 ? [lvl(lg.avgSeconds, q.logonWarnSeconds, q.logonCritSeconds), t('insGcLogon', { s: lg.avgSeconds })] : null,
-      ms.length ? [ms.some((m) => m.health === 'crit') ? 'crit' : ms.some((m) => m.health === 'warn') ? 'warn' : 'good', t('insGcMachines', { n: ms.filter((m) => ['crit', 'warn'].includes(m.health)).length, m: ms.length })] : null,
-      [lvl(crashes, 1, 5), t('insGcCrashes', { n: crashes })], [lvl(fails, 1, 5), t('insGcFailures', { n: fails })],
-    ].filter(Boolean);
+      rated ? [lvl(lg.avgSeconds, limit, q.logonCritSeconds), t('insWhyLogon')] : null,
+      bad ? [ms.some((m) => m.health === 'crit') ? 'crit' : 'warn', t('insWhyMachines')] : null,
+      crashes ? [lvl(crashes, 1, 5), t('insWhyCrashes')] : null, fails ? [lvl(fails, 1, 5), t('insWhyFailures')] : null,
+    ].filter((p) => p && p[0] !== 'good');
     const worst = parts.reduce((a, p) => (rank[p[0]] > rank[a] ? p[0] : a), 'good');
-    const b = el('button', { type: 'button', class: `gcard g-${worst}` },
-      el('span', { class: 'gh' }, el('strong', { text: g || '?' }), el('span', { class: mark[worst][1], text: ` ${mark[worst][0]} ${t(worst === 'good' ? 'insHealthGood' : worst === 'warn' ? 'insGcAttention' : 'insHealthCrit')}` })),
-      ...parts.map(([l, txt]) => el('span', { class: 'gl' }, el('span', { class: mark[l][1], 'aria-hidden': 'true', text: `${mark[l][0]} ` }), txt)));
-    b.addEventListener('click', () => { $('ins-mq').value = g; $('ins-mprob').checked = false; renderMachines(); $('ins-machines-wrap').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
-    return { worst, b };
-  }).sort((a, b) => rank[b.worst] - rank[a.worst]);
-  $('ins-groupcards').replaceChildren(...cards.map((c) => c.b));
+    return { g, lg, ms, rated, crashes, fails, bad, parts, worst };
+  }).sort((a, b) => rank[b.worst] - rank[a.worst] || a.g.localeCompare(b.g));
+  // average as a bar, 90th percentile as a tick, the limit as a line: all on one scale for every row
+  const bar = (x) => {
+    const w = 150, sc = w / scale, svg = svgEl('svg', { viewBox: `0 0 ${w} 16`, width: String(w), height: '16', class: 'gbar', role: 'img', 'aria-label': `${t('insAvg')} ${x.lg.avgSeconds} s, ${t('insP90')} ${x.lg.p90Seconds} s, ${t('chLimit', { s: limit })}` });
+    svg.append(svgEl('rect', { class: 'trk', x: 0, y: 4, width: w, height: 8, rx: 4 }), svgEl('rect', { class: `val${x.lg.avgSeconds >= limit && x.rated ? ' bad' : ''}`, x: 0, y: 4, width: Math.max(3, x.lg.avgSeconds * sc), height: 8, rx: 4 }),
+      svgEl('line', { class: 'p90', x1: x.lg.p90Seconds * sc - 1, x2: x.lg.p90Seconds * sc - 1, y1: 2, y2: 14 }), svgEl('line', { class: 'limit', x1: limit * sc, x2: limit * sc, y1: 0, y2: 16 }));
+    const tip = svgEl('title'); tip.textContent = `Ø ${x.lg.avgSeconds} s · ${t('insMedian')} ${x.lg.medianSeconds} s · ${t('insP90')} ${x.lg.p90Seconds} s · ${t('chLimit', { s: limit })}`; svg.append(tip);
+    return svg;
+  };
+  const table = $('ins-groups');
+  table.tHead.replaceChildren(el('tr', {}, ...['colGroup', 'colState', 'insColLogon', 'insTrend', 'insMachines', 'insColCrashes', 'insColFailures'].map((k) => el('th', { scope: 'col', text: t(k) }))));
+  table.tBodies[0].replaceChildren(...rows.map((x) => {
+    const go = el('button', { type: 'button', class: 'linkish', text: x.g || '?' });
+    go.addEventListener('click', () => { $('ins-mq').value = x.g; $('ins-mprob').checked = false; renderMachines(); $('ins-machines-wrap').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    return el('tr', {}, cell(t('colGroup'), go),
+      cell(t('colState'), el('span', { class: mark[x.worst][1], text: `${mark[x.worst][0]} ${t(mark[x.worst][2])}` }), x.parts.length ? el('small', { class: 'muted why', text: x.parts.map((p) => p[1]).join(', ') }) : ''),
+      cell(t('insColLogon'), x.lg ? el('span', { class: 'gl' }, bar(x), el('span', {}, el('strong', { text: `${x.lg.avgSeconds} s` }), el('small', { class: 'muted', text: x.rated ? ` · ${t('insLogonsN', { n: x.lg.sessions })}` : ` · ${t('insFew')}` }))) : '–'),
+      cell(t('insTrend'), x.lg ? sparkline(x.lg.daily, x.rated && x.lg.avgSeconds >= limit) : ''),
+      cell(t('insMachines'), x.ms.length ? (x.bad ? t('insBadOf', { n: x.bad, m: x.ms.length }) : String(x.ms.length)) : '–'),
+      cell(t('insColCrashes'), String(x.crashes)), cell(t('insColFailures'), String(x.fails)));
+  }));
+  table.hidden = rows.length === 0;
 }
 
 // The load of each machine hour by hour over the last 24 hours as a row of cells (darker = busier); a red mark where it lost its registration.
@@ -1094,12 +1237,14 @@ async function openMachine(name) {
   $('machine-h').textContent = name.split('.')[0];
   $('machine-sub').textContent = t('detailsLoading');
   body.replaceChildren();
+  state.machineName = name;
   if (!dlg.open) dlg.showModal();
   const r = await fetch(`api/helpdesk/insights/machine?name=${encodeURIComponent(name)}`, { credentials: 'same-origin' });
+  if (state.machineName !== name) return;   // another machine was opened meanwhile
   if (!r.ok) { $('machine-sub').textContent = t(r.status === 404 ? 'detailsNone' : 'error'); return; }
   const d = await r.json(), row = d.row, fmt = (iso) => (iso ? fmtTime(iso) : '–');
   const [sym, cls, key] = MHEALTH[row.health] ?? MHEALTH.off;
-  $('machine-sub').replaceChildren(el('span', { class: cls, text: `${sym} ${t(key)}` }), ` · ${row.group || '?'}${row.score == null ? '' : ` · ${t('insScore')} ${row.score}/100`}`);
+  $('machine-sub').replaceChildren(el('span', { class: cls, text: `${sym} ${t(key)}` }), ` · ${row.group || t('insNoGroup')}${row.score == null ? '' : ` · ${t('insScore')} ${row.score}/100`}`);
   const facts = [[t('colSessions'), row.sessions ?? 0], [t('insLoad'), row.loadIndex ?? '–'], [t('insUptime'), row.uptimeDays == null ? '–' : daysText(row.uptimeDays)],
     d.info ? [t('envColAgent'), d.info.agentVersion] : null, d.info ? [t('envColOs'), d.info.os] : null, d.info?.registrationChanged ? [t('machRegChanged'), fmt(d.info.registrationChanged)] : null,
     d.usage ? [t('insCpu'), `${d.usage.cpu} % / ${d.usage.peakCpu} %`] : null, d.usage ? [t('insMem'), `${d.usage.memory} % / ${d.usage.peakMemory} %`] : null].filter(Boolean);
@@ -1108,13 +1253,14 @@ async function openMachine(name) {
     el('td', { text: fmt(x.at) }), el('td', { text: x.name }), el('td', { text: x.user ?? '' })))))) : el('p', { class: 'muted', text: t('machNone') });
   body.replaceChildren(
     el('dl', { class: 'facts' }, ...facts.map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: String(v) })))),   // one box per pair, or the grid separates label and value
-    sect(t('machAvail'), availabilityBand(d.outages ?? [])),
+    sect(t('machAvail'), availabilityBand(d.outages ?? [], d.info)),
     d.strip ? sect(t('insStrips'), (() => { const w = el('div', { class: 'stripgrid one' }); renderStripsInto(w, d.strip); return w; })()) : '',
     sect(t('insFaults'), recTable(d.faults)), sect(t('insFailures'), recTable(d.failures)),
     sect(t('insTimeline'), d.events.length ? el('ul', { class: 'hints' }, ...d.events.map((e) => el('li', { text: `${fmt(e.at)} · ${t(`tl_${e.kind}`)}` }))) : el('p', { class: 'muted', text: t('machNone') })),
     sect(t('machSessions'), el('div', { id: 'machine-sessions' }, el('p', { class: 'muted', text: t('detailsLoading') }))));
   const lr = await fetch('api/helpdesk/live', { credentials: 'same-origin' });
   const list = lr.ok ? (await lr.json()).sessions.filter((h) => (h.session.machine ?? '').split('.')[0].toLowerCase() === name.split('.')[0].toLowerCase()) : [];
+  if (state.machineName !== name) return;
   $('machine-sessions').replaceChildren(list.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'smalltable' }, el('tbody', {}, ...list.map((h) => {
     const b = el('button', { type: 'button', text: t('insOpenUser'), 'aria-label': `${t('insOpenUser')}: ${h.userName}` });
     b.addEventListener('click', () => { dlg.close(); openUser(h.userSid, h.userName); });
@@ -1124,11 +1270,14 @@ async function openMachine(name) {
 function renderStripsInto(box, strip) { renderStripRows(box, [strip]); }
 
 // The last 7 days of one machine as a band: green while it was registered, red where the failure log of the Monitor shows it had lost the registration.
-function availabilityBand(outages) {
+function availabilityBand(outages, info) {
+  // a machine that is not registered now has been away since its registration changed, also when the failure log says nothing (it was shut down, or is gone)
+  const away = info && info.registration !== 1, since = away && info.registrationChanged ? new Date(info.registrationChanged).getTime() : null;
+  if (since != null && !outages.some((o) => !o.end)) outages = [...outages.filter((o) => new Date(o.start).getTime() < since), { start: info.registrationChanged, end: null }];
   const now = Date.now(), from = now - 7 * 86400000, W = 1100, L = 6, R = 6, H = 58, x = (ms) => L + ((Math.min(now, Math.max(from, ms)) - from) / (now - from)) * (W - L - R);
   const df = new Intl.DateTimeFormat(state.lang, { weekday: 'short' }), tf = new Intl.DateTimeFormat(state.lang, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'availband', role: 'img', 'aria-label': t('machAvail') });
-  svg.append(svgEl('rect', { class: 'avok', x: L, y: 6, width: W - L - R, height: 26, rx: 5 }));
+  svg.append(svgEl('rect', { class: away && since == null ? 'avunk' : 'avok', x: L, y: 6, width: W - L - R, height: 26, rx: 5 }));
   const mid = new Date(); mid.setHours(0, 0, 0, 0);
   for (let k = 0; k < 7; k++) {
     const at = mid.getTime() - k * 86400000, px = x(at);
@@ -1142,7 +1291,7 @@ function availabilityBand(outages) {
     const tip = svgEl('title'); tip.textContent = `${tf.format(new Date(a))} – ${o.end ? tf.format(new Date(b)) : t('machAvailOngoing')} (${fmtDuration(b - a)})`; r.append(tip); svg.append(r);
   }
   const pct = Math.max(0, 100 - (down / (now - from)) * 100);
-  const sum = outages.length ? t('machAvailSummary', { pct: pct.toFixed(pct >= 99.95 ? 0 : 1), n: outages.length }) : t('machAvailNone');
+  const sum = away ? (since == null ? t('machAvailOff') : t('machAvailSince', { time: fmtTime(info.registrationChanged) })) : outages.length ? t('machAvailSummary', { pct: pct.toFixed(pct >= 99.95 ? 0 : 1), n: outages.length }) : t('machAvailNone');
   return el('div', { class: 'daycard' }, el('div', { class: 'dayhead' }, el('strong', { text: sum }),
     el('div', { class: 'daykey' }, el('span', {}, el('span', { class: 'kok' }), t('regRegistered')), el('span', {}, el('span', { class: 'kbad' }), t('machAvailLost')))), svg);
 }
@@ -1193,36 +1342,35 @@ function pathTrendChart(days) {
 // as marks on the same time axis, so "what happened when" reads off one picture.
 function niceStep(max) { const m = Math.max(1, max), p = 10 ** Math.floor(Math.log10(m)), n = m / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
 
+// The last 24 hours in three strips on one time axis: how many logons, how long they took, and what crashed or failed. Every strip has its own scale and title.
 function incidentDayChart(hours, faults, failures) {
-  const W = 1100, H = 200, L = 70, R = 46, base = 128, top = 14, slot = (W - L - R) / hours.length, bw = slot - 16;
+  const W = 1100, L = 70, R = 14, slot = (W - L - R) / hours.length, bw = slot - 10;
+  const A = { top: 24, base: 104 }, B = { top: 140, base: 210 }, base = 222, H = 300;
   const maxN = niceStep(Math.max(1, ...hours.map((h) => h.logons))), warn = state.quality?.logonWarnSeconds ?? 45;
-  const maxS = niceStep(Math.max(warn, ...hours.map((h) => h.avgSeconds ?? 0)));
-  const yN = (n) => base - (n / maxN) * (base - top), yS = (v) => base - (v / maxS) * (base - top);
+  const maxS = niceStep(Math.max(warn * 1.1, ...hours.map((h) => h.avgSeconds ?? 0)));
+  const yN = (n) => A.base - (n / maxN) * (A.base - A.top), yS = (v) => B.base - (v / maxS) * (B.base - B.top);
   const start = new Date(hours[0].at).getTime(), xAt = (ms) => Math.min(W - R, Math.max(L, L + ((ms - start) / 3600000) * slot));
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'dayc', role: 'img', 'aria-label': t('insDayTitle') });
-  const hl = svgEl('rect', { class: 'dhl', x: 0, y: top - 4, width: slot, height: 0 });
+  const top = A.top, hl = svgEl('rect', { class: 'dhl', x: 0, y: top - 4, width: slot, height: 0 });
   svg.append(hl);
   const tx = (x, y, txt, anchor = 'start', cls = '') => { const e = svgEl('text', { x, y, 'text-anchor': anchor, class: cls }); e.textContent = txt; return e; };
   const tf = new Intl.DateTimeFormat(state.lang, { hour: '2-digit', minute: '2-digit' });
-  for (let i = 0; i <= 3; i++) {
-    const n = (maxN / 3) * i, y = yN(n);
-    svg.append(svgEl('line', { class: i === 0 ? 'axis' : 'grid', x1: L, y1: y, x2: W - R, y2: y }), tx(L - 5, y + 4, String(Math.round(n)), 'end'), tx(W - R + 5, y + 4, `${Math.round((maxS / 3) * i)} s`, 'start', 'sline'));
-  }
+  const frame = (p, title, y, max, unit) => {
+    svg.append(tx(L, p.top - 9, title, 'start', 'ptitle'));
+    for (const v of [0, max / 2, max]) svg.append(svgEl('line', { class: v === 0 ? 'axis' : 'grid', x1: L, y1: y(v), x2: W - R, y2: y(v) }), tx(L - 6, y(v) + 4, `${+v.toFixed(1)}${unit}`, 'end'));
+  };
+  frame(A, t('insDayLogonsTitle'), yN, maxN, '');
+  frame(B, t('insDayAvgTitle', { s: warn }), yS, maxS, ' s');
   hours.forEach((h, i) => {
-    const bh = h.logons === 0 ? 2 : Math.max(3, base - yN(h.logons));
-    const bar = svgEl('rect', { class: 'dbar', x: L + i * slot + 8, y: base - bh, width: bw, height: bh, rx: 2 });
-    const tip = svgEl('title'); tip.textContent = `${tf.format(new Date(h.at))}: ${t('insHourlyTip', { n: h.logons })}${h.avgSeconds == null ? '' : ` · Ø ${h.avgSeconds} s`}`; bar.append(tip); svg.append(bar);
-    if (i % 3 === 0) svg.append(tx(L + i * slot, H - 3, tf.format(new Date(h.at))));
+    const x = L + i * slot + 5;
+    if (h.logons > 0) { const bh = Math.max(3, A.base - yN(h.logons)); svg.append(svgEl('rect', { class: 'dbar', x, y: A.base - bh, width: bw, height: bh, rx: 3 })); }
+    if (h.avgSeconds != null) { const bh = Math.max(3, B.base - yS(h.avgSeconds)); svg.append(svgEl('rect', { class: `dbar2${h.avgSeconds >= warn ? ' slow' : ''}`, x, y: B.base - bh, width: bw, height: bh, rx: 3 })); }
+    if (i % 3 === 0) svg.append(tx(L + i * slot + slot / 2, H - 4, tf.format(new Date(h.at)), 'middle'));
   });
-  const pts = hours.map((h, i) => (h.avgSeconds == null ? null : [L + i * slot + 8 + bw / 2, yS(h.avgSeconds)]));
-  const seg = []; let cur = [];
-  for (const p of pts) { if (p) cur.push(p); else if (cur.length) { seg.push(cur); cur = []; } }
-  if (cur.length) seg.push(cur);
-  for (const sgm of seg) svg.append(sgm.length > 1 ? svgEl('polyline', { class: 'sline', fill: 'none', points: sgm.map((p) => p.join(',')).join(' ') }) : svgEl('circle', { class: 'sdot', cx: sgm[0][0], cy: sgm[0][1], r: 3 }));
   svg.append(svgEl('line', { class: 'ref warn', x1: L, y1: yS(warn), x2: W - R, y2: yS(warn) }));
   const peak = hours.reduce((a, h) => (h.logons > a.logons ? h : a), hours[0]);
-  if (peak.logons > 0) { const i = hours.indexOf(peak); svg.append(tx(Math.min(W - R - 150, L + i * slot + 10), yN(peak.logons) - 5, `${tf.format(new Date(peak.at))} · ${t('insHourlyTip', { n: peak.logons })}${peak.avgSeconds == null ? '' : ` · Ø ${peak.avgSeconds} s`}`, 'start', 'peak')); }
-  svg.append(svgEl('line', { class: 'grid', x1: L, y1: base + 8, x2: W - R, y2: base + 8 }), tx(L - 5, base + 28, t('insDayCrash'), 'end'), tx(L - 5, base + 50, t('insDayFail'), 'end'));
+  if (peak.logons > 0) svg.append(tx(L + hours.indexOf(peak) * slot + slot / 2, yN(peak.logons) - 4, String(peak.logons), 'middle', 'peak'));
+  svg.append(tx(L - 6, base + 27, t('insDayCrash'), 'end'), tx(L - 6, base + 51, t('insDayFail'), 'end'), svgEl('line', { class: 'grid', x1: L, y1: base + 34, x2: W - R, y2: base + 34 }), svgEl('line', { class: 'grid', x1: L, y1: base + 58, x2: W - R, y2: base + 58 }));
   const place = (list, row, make) => {
     const used = [];
     for (const r of list) {
@@ -1256,11 +1404,7 @@ function incidentDayChart(hours, faults, failures) {
     svg.addEventListener('mouseleave', () => { tipBox.hidden = true; hl.setAttribute('height', 0); });
     svg.append(col);
   });
-  const key = (cls, txt) => el('span', {}, el('span', { class: cls }), txt);
-  return el('div', { class: 'daycard' },
-    el('div', { class: 'dayhead' }, el('strong', { text: t('insDayTitle') }),
-      el('div', { class: 'daykey' }, key('kbar', t('insDayLogons')), key('kline', t('insDayAvg')), key('ktri', t('insDayCrash')), key('kdot', t('insDayFail')))),
-    el('div', { class: 'daywrap' }, svg, tipBox), el('p', { class: 'muted', text: t('insDayHint') }));
+  return el('div', { class: 'daycard' }, el('div', { class: 'daywrap' }, svg, tipBox), el('p', { class: 'muted chhint', text: t('insDayHint') }));
 }
 
 function renderKpis(more, faults, failures) {
@@ -1281,27 +1425,30 @@ function renderKpis(more, faults, failures) {
     if (now == null || before == null || before === 0) return '';
     const pct = Math.round(((now - before) / before) * 100);
     if (pct === 0) return el('span', { class: 'kd', text: `= ${t('chVsPrev')}` });
-    return el('span', { class: `kd ${worseUp ? (pct > 0 ? 'bad' : 'ok') : ''}`, text: `${pct > 0 ? '▲' : '▼'} ${Math.abs(pct)} % ${t('chVsPrev')}${unit}` });
+    return el('span', { class: `kd ${worseUp && Math.abs(pct) >= 10 ? (pct > 0 ? 'bad' : 'ok') : ''}`, text: `${pct > 0 ? '▲' : '▼'} ${Math.abs(pct)} % ${t('chVsPrev')}${unit}` });
   };
   const card = (label, value, sub, cls, target, spark, extra) => {
     const b = el('button', { type: 'button', class: `kpi ${cls}` }, el('span', { class: 'kl', text: label }), el('span', { class: 'kv', text: value }), el('span', { class: 'ks', text: sub }), extra || '', spark ? sparkSvg(spark, spark.cls) : '');
-    b.addEventListener('click', () => $(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    b.addEventListener('click', () => { const x = $(target); if (x?.tagName === 'DETAILS') x.open = true; x?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
     return b;
   };
   const users = (list) => new Set(list.map((r) => r.user).filter(Boolean)).size, machines = (list) => new Set(list.map((r) => r.machine).filter(Boolean)).size;
+  const now = state.sessionsNow ?? { all: 0, disconnected: 0 };
   $('ins-kpi').replaceChildren(
+    card(t('insKpiSessions'), String(now.all), now.disconnected ? t('insKpiDisc', { n: now.disconnected }) : '', '', 'ins-f-disc'),
     card(t('insKpiLogons'), String(logons), peak?.logons ? t('insKpiPeak', { time: tf.format(new Date(peak.at)), n: peak.logons }) : '', '', 'ins-day', Object.assign(hours.map((h) => h.logons), { cls: 'cat0' }), delta(curr, prev, false)),
     card(t('insKpiAvg'), avg == null ? '–' : `${avg} s`, gAvg == null ? '' : t('insKpiGroup', { s: gAvg }), avg != null && avg >= (state.quality?.logonWarnSeconds ?? 45) ? 'warn' : '', 'ins-groups', Object.assign(hours.map((h) => h.avgSeconds), { cls: 'cat2' }), delta(cAvg, pAvg, true)),
-    card(t('insKpiCrashes'), String(faults.length), faults.length ? t('insKpiOnMachines', { n: machines(faults) }) : '', faults.length ? 'crit' : '', 'ins-faults', Object.assign(perHour(faults), { cls: 'cat3' })),
-    card(t('insKpiFailures'), String(failures.length), failures.length ? t('insKpiUsers', { n: users(failures) }) : '', failures.length ? 'warn' : '', 'ins-failures', Object.assign(perHour(failures), { cls: 'cat4' })),
+    card(t('insKpiCrashes'), String(faults.length), faults.length ? t('insKpiOnMachines', { n: machines(faults) }) : '', faults.length ? 'crit' : '', 'ins-crash', Object.assign(perHour(faults), { cls: 'cat4' })),
+    card(t('insKpiFailures'), String(failures.length), failures.length ? t('insKpiUsers', { n: users(failures) }) : '', failures.length ? 'warn' : '', 'ins-fail', Object.assign(perHour(failures), { cls: 'cat3' })),
     card(t('insKpiMachines'), `${bad} / ${ms.length}`, down ? t('insKpiUnreg', { n: down }) : '', bad ? 'crit' : '', 'ins-machines-wrap'));
 }
 
 // Utilisation, application start times, costs and the timeline of changes (their own request, cached for ten minutes on the server).
 async function loadMore() {
   const r = await fetch('api/helpdesk/insights/more', { credentials: 'same-origin' });
-  if (!r.ok) return;
+  if (!r.ok) { renderToday(null); return; }
   const d = await r.json();
+  renderToday(d.today);
   const fill = (id, noneId, heads, rows, make) => {
     const tb = $(id);
     tb.tHead.replaceChildren(el('tr', {}, ...heads.map((k) => el('th', { scope: 'col', text: t(k), ...(state.dict[`${k}Tip`] ?? state.fallback[`${k}Tip`] ? { title: t(`${k}Tip`) } : {}) }))));
@@ -1309,14 +1456,14 @@ async function loadMore() {
     tb.hidden = rows.length === 0;
     $(noneId).hidden = rows.length > 0;
   };
-  const rec = async (kind) => { const x = await fetch(`api/helpdesk/insights/records?kind=${kind}&hours=24`, { credentials: 'same-origin' }); return x.ok ? (await x.json()).rows ?? [] : []; };
-  const [faults, failures] = await Promise.all([rec('faults'), rec('failures')]);
+  insMissing(d.failing);
+  const [faults, failures] = (await Promise.all([fetchRecords('faults', 24), fetchRecords('failures', 24)])).map((x) => x?.rows ?? []);
   renderKpis(d, faults, failures);
   renderHeat(d);
   renderUsageChart(d.usage);
   renderStartsChart(d.appStarts);
   renderCostsChart(d.costs);
-  renderGroupCards(faults, failures);
+  renderGroups(faults, failures);
   renderStrips(d);
   renderOverlapList(d);
   $('ins-day').replaceChildren(d.hourly?.length ? incidentDayChart(d.hourly, faults, failures) : el('p', { class: 'muted', text: t('insHourlyNone') }));
@@ -1337,6 +1484,99 @@ async function loadMore() {
     cell(t('colGroup'), c.group), cell(t('insCompute'), money(c.compute, c.currency)), cell(t('insStorage'), money(c.storage, c.currency)), cell(t('insSavings'), money(c.savings, c.currency))));
   fill('ins-timeline', 'ins-timeline-none', ['colWhen', 'insWhat', 'insSubject', 'insBy'], d.timeline, (e) => el('tr', {},
     cell(t('colWhen'), fmtTime(e.at)), cell(t('insWhat'), (state.dict[`tl_${e.kind}`] ?? state.fallback[`tl_${e.kind}`]) ? t(`tl_${e.kind}`) : e.kind), cell(t('insSubject'), [e.subject, e.detail].filter(Boolean).join(' · ')), cell(t('insBy'), e.actor ?? '')));
+}
+
+// ---------- places of a user ----------
+const KIND_ICON = { office: '🏢', home: '🏠', vpn: '🔒', usual: '📍', regular: '🔁', away: '✈', other: '📍' };
+const placeName = (p) => (p.city || p.country ? [p.city, p.country].filter(Boolean).join(', ') + (p.network && p.network !== p.city ? ` (${p.network})` : '') : p.network) || t(p.way === 'gateway' ? 'plOutside' : p.internal ? 'plInternal' : 'plUnknown');
+const wayText = (way) => t(way === 'gateway' ? 'plViaGateway' : way === 'direct' ? 'plDirect' : 'plWayUnknown');
+const placesCache = new Map();
+async function userPlaces(sid) {
+  let c = placesCache.get(sid);
+  if (!c || state.fresh || Date.now() - c.at > 300000) {
+    const r = await fetch(`api/helpdesk/users/places?sid=${encodeURIComponent(sid)}`, { credentials: 'same-origin' });
+    if (!r.ok && r.status !== 404) return c?.data ?? { failed: true, places: [] };
+    c = { at: Date.now(), data: r.ok ? await r.json() : null };
+    placesCache.set(sid, c);
+  }
+  return c.data;
+}
+function placeList(d) {
+  const df = new Intl.DateTimeFormat(state.lang, { dateStyle: 'short', timeStyle: 'short' });
+  return el('ul', { class: 'placelist' }, ...d.places.map((p) => el('li', {},
+    el('span', { class: 'plicon', 'aria-hidden': 'true', text: p.kind === 'regular' && p.way === 'gateway' ? KIND_ICON.home : KIND_ICON[p.kind] ?? (p.way === 'gateway' ? '🌐' : '•') }),
+    el('span', { class: 'grow' }, el('strong', { text: placeName(p) }), p.kind ? el('span', { class: `tag k-${p.kind}`, text: t(p.kind === 'regular' && p.way === 'gateway' ? 'plKind_regularOut' : `plKind_${p.kind}`) }) : '',
+      el('small', { class: 'muted', text: [wayText(p.way), t('plDays', { n: p.days }), p.devices.join(', ')].filter(Boolean).join(' · ') })),
+    el('span', { class: 'plwhen', text: p.current ? t('plNow') : df.format(new Date(p.last)) }))));
+}
+async function loadUserPlaces() {
+  const box = $('user-places'), target = state.target;
+  if (state.view !== 'hduser' || !target || !state.mapPeriods || state.mapPeriods.length < 2) { box.hidden = true; return; }
+  if (box.dataset.sid !== target.sid) { box.hidden = true; box.replaceChildren(); box.dataset.sid = target.sid; }
+  const d = await userPlaces(target.sid);
+  if (state.view !== 'hduser' || state.target?.sid !== target.sid) return;
+  box.hidden = !d;
+  if (!d) return;
+  const show = el('button', { type: 'button', text: t('mapShowOnMap') });
+  show.addEventListener('click', () => { mapState.wantUser = target; showView('map'); });
+  const known = d.places.some((p) => p.country);
+  box.replaceChildren(el('div', { class: 'section-head' }, el('h2', { id: 'user-places-h', text: t('plTitle', { days: d.days ?? 30 }) }), known ? show : ''),
+    d.places.length ? placeList(d) : el('p', { class: 'muted', text: t(d.failed ? 'plFailed' : 'plNone') }),
+    d.places.length && !known ? el('p', { class: 'muted chhint', text: t('plNoPlace') }) : '');
+}
+
+// ---------- problem reports ----------
+const REPORT_KINDS = ['slow', 'disconnect', 'app', 'print', 'sound', 'other'];
+function openReport() {
+  const live = state.data?.live ?? [];
+  $('report-session').replaceChildren(...live.map((s) => el('option', { value: s.uid, text: `${s.resourceName} (${s.machine})` })), el('option', { value: '', text: t('repNoSession') }));
+  $('report-kind').replaceChildren(...REPORT_KINDS.map((k) => el('option', { value: k, text: t(`rep_${k}`) })));
+  $('report-text').value = '';
+  $('report').returnValue = 'cancel';
+  $('report').showModal();
+}
+async function sendReport() {
+  setStatus(t('repSending'));
+  try {
+    const r = await fetch('api/reports', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-TOKEN': await csrf(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: $('report-session').value || null, category: $('report-kind').value, text: $('report-text').value.trim() }) });
+    if (r.status === 429) { setStatus(t('repTooMany'), true); return; }
+    if (!r.ok) throw new Error(String(r.status));
+    setStatus(t('repDone', { id: (await r.json()).number }));
+  } catch {
+    state.csrf = null;
+    setStatus(t('error'), true);
+  }
+}
+async function loadReports() {
+  if (!state.reports) return;
+  const r = await fetch('api/helpdesk/reports', { credentials: 'same-origin' });
+  if (!r.ok) return;
+  const list = await r.json(), open = list.filter((x) => !x.doneAt), done = list.filter((x) => x.doneAt);
+  const card = (x) => {
+    const user = el('button', { type: 'button', text: t('insOpenUser'), 'aria-label': `${t('insOpenUser')}: ${x.user}` });
+    user.addEventListener('click', () => openUser(x.sid, x.user));
+    const ready = !x.doneAt && state.caps.act ? el('button', { type: 'button', text: t('repClose'), 'aria-label': `${t('repClose')}: ${x.user}` }) : '';
+    if (ready) ready.addEventListener('click', async () => {
+      ready.disabled = true;
+      const p = await fetch(`api/helpdesk/reports/${encodeURIComponent(x.id)}/done`, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-TOKEN': await csrf() } }).catch(() => null);
+      if (!p?.ok) { state.csrf = null; ready.disabled = false; setStatus(t('error'), true); return; }
+      loadReports().catch(() => {});
+    });
+    return el('article', { class: `report${x.doneAt ? ' done' : ''}` },
+      el('div', { class: 'section-head' }, el('h4', { text: `${t(`rep_${x.category}`)} · ${x.user}` }), el('span', { class: 'muted', text: fmtTime(x.at) })),
+      x.text ? el('p', { class: 'reptext', text: x.text }) : '',
+      x.facts.length ? keepOpen(el('details', {}, el('summary', { text: t('repFacts') }), el('dl', { class: 'facts' }, ...x.facts.map((f) => el('div', {}, el('dt', { text: f.key }), el('dd', { text: f.value }))))), `rep:${x.id}`) : '',
+      el('div', { class: 'rowactions' }, user, ready), x.doneAt ? el('small', { class: 'muted', text: t('repDoneBy', { name: x.doneBy ?? '', time: fmtTime(x.doneAt) }) }) : '');
+  };
+  $('hd-reports').hidden = false;
+  $('hd-reports-h').textContent = `${t('repListTitle')} (${open.length})`;
+  $('hd-reports-open').replaceChildren(...open.map(card));
+  $('hd-reports-none').hidden = open.length > 0;
+  const fold = $('hd-reports-done');
+  fold.hidden = done.length === 0;
+  fold.querySelector('summary').textContent = t('repDoneList', { n: done.length });
+  fold.querySelector('.reports').replaceChildren(...done.map(card));
 }
 
 // A short history of the user whose sessions are shown (helpdesk): sessions, logon time against the delivery group, failures, reconnects.
@@ -1475,7 +1715,7 @@ async function verifyAudit() {
 
 // ---------- expert details ----------
 const GROUP_TITLE = { session: 'groupSession', logon: 'groupLogon', client: 'groupClient', network: 'groupNetwork', machine: 'groupMachine', technical: 'groupTechnical' };
-const TABLE_TITLE = { connections: 'tableConnections', failures: 'tableFailures', applications: 'tableApplications', launches: 'tableLaunches', faults: 'tableFaults', gpo: 'tableGpo', appx: 'tableAppx', reconnects: 'tableReconnects' };
+const TABLE_TITLE = { connections: 'tableConnections', failures: 'tableFailures', applications: 'tableApplications', launches: 'tableLaunches', faults: 'tableFaults', gpo: 'tableGpo', appx: 'tableAppx', reconnects: 'tableReconnects', history: 'tableHistory', EndpointMetrics: 'tableEndpoint', ResourceUtilization: 'tableMachine' };
 const SVGNS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
@@ -1808,9 +2048,10 @@ function buildQuality(s, vda = null) {
   for (const [titleKey, health, kind, rows] of sides) {
     const bad = rows.filter((r) => r.health === 'warning' || r.health === 'critical');
     let why;
-    if (health === 'unknown') why = t(s.state === 'ended' && kind === 'client' ? 'qUnknownEnded' : kind === 'client' ? 'qUnknownClient' : 'qUnknownBackend');
-    if (health === 'unknown' && kind === 'client' && s.state !== 'ended' && state.processes) why += ` ${t('qSeeHdx')}`;
-    else if (bad.length) why = t('qCause', { list: bad.map((r) => `${r.label} ${r.text(r.v)} (${healthWord(r.health)})`).join('; ') });
+    if (health === 'unknown') {
+      why = t(s.state === 'ended' && kind === 'client' ? 'qUnknownEnded' : kind === 'client' ? 'qUnknownClient' : 'qUnknownBackend');
+      if (kind === 'client' && s.state !== 'ended' && state.processes) why += ` ${t('qSeeHdx')}`;
+    } else if (bad.length) why = t('qCause', { list: bad.map((r) => `${r.label} ${r.text(r.v)} (${healthWord(r.health)})`).join('; ') });
     else why = t('qAllGood');
     if (kind === 'client' && fromVda) why += ` ${t('qFromVda')}`;
     const hint = [];
@@ -2410,6 +2651,7 @@ async function startShadow(s) {
     // a visible link as a fallback: the browser may refuse a link opened without a click, and a click on it always counts
     $('status').append(' ', el('a', { href: url, text: t('shadowLink') }));
   } catch {
+    state.csrf = null;
     setStatus(t('error'), true);
   }
 }
@@ -2460,6 +2702,33 @@ function setStatus(msg, err = false) {
   s.className = err ? 'status err' : 'status';
 }
 
+// ---------- refresh ----------
+// One behaviour for every refresh button: the button is busy while data is on its way, asks the server for fresh data instead of its cache, and says how old the view is.
+function loaded() { state.loadedAt = Date.now(); showAge(); }
+function showAge() {
+  const s = state.loadedAt ? Math.max(0, Math.round((Date.now() - state.loadedAt) / 1000)) : null;
+  const text = s == null ? '' : s < 5 ? t('ageNow') : s < 90 ? t('ageSeconds', { n: Math.round(s / 5) * 5 }) : t('ageMinutes', { n: Math.round(s / 60) });
+  for (const a of document.querySelectorAll('.age')) if (a.textContent !== text) a.textContent = text;
+}
+async function refreshNow() {
+  if (state.refreshing) return;
+  state.refreshing = state.fresh = true;
+  const buttons = [...document.querySelectorAll('.refreshbtn')];
+  for (const b of buttons) { b.setAttribute('aria-busy', 'true'); b.textContent = t('refreshing'); }
+  try { await load(); } finally {
+    state.fresh = false;
+    // a short pause: Citrix is not asked again and again by impatient clicking
+    setTimeout(() => { state.refreshing = false; for (const b of buttons) { b.removeAttribute('aria-busy'); b.textContent = t('refresh'); } }, 700);
+  }
+}
+const freshly = (url) => (state.fresh ? `${url}${url.includes('?') ? '&' : '?'}fresh=true` : url);
+// Citrix needs a few seconds until a log-off shows up: look again soon instead of waiting for the next regular refresh.
+function followUp() {
+  const { view, target } = state;
+  for (const s of state.follow ?? []) clearTimeout(s);
+  state.follow = [3, 8, 16].map((s) => setTimeout(() => { if (state.view === view && state.target === target && !$('confirm').open) load(); }, s * 1000));
+}
+
 async function load() {
   const seq = state.loadSeq = (state.loadSeq ?? 0) + 1;   // a late answer must not replace what was asked for afterwards
   try {
@@ -2481,6 +2750,7 @@ async function load() {
     const data = await r.json();
     if (seq !== state.loadSeq) return;
     state.data = data;
+    loaded();
     render();
     fillFromVda();
     if (state.afterOpen && state.view === 'hduser') {
@@ -2523,6 +2793,7 @@ async function logoff(url, question) {
     if (r.status === 429) { setStatus(t('rateLimited'), true); return; }
     if (!r.ok) throw new Error(String(r.status));
     const res = await r.json();
+    followUp();
     setStatus(res.rejected.length ? t('partial', { n: res.loggedOff.length, m: res.rejected.length }) : t('done', { n: res.loggedOff.length }));
   } catch {
     state.csrf = null;
@@ -2546,7 +2817,10 @@ async function init() {
   $('lang').addEventListener('change', (e) => setLang(e.target.value));
   $('range').addEventListener('change', (e) => { state.range = e.target.value; load(); });
   $('filter').addEventListener('input', (e) => { state.filter = e.target.value; render(); });
-  $('refresh').addEventListener('click', load);
+  for (const b of document.querySelectorAll('.refreshbtn')) b.addEventListener('click', refreshNow);
+  setInterval(showAge, 5000);
+  $('report-open').addEventListener('click', openReport);
+  $('report').addEventListener('close', () => { if ($('report').returnValue === 'ok') sendReport(); });
   $('logoff-disc').addEventListener('click', () => state.view === 'hduser'
     ? logoffHd('disconnected', [], t('confirmDisconnected'))
     : logoff('api/sessions/logoff-disconnected', t('confirmDisconnected')));
@@ -2559,7 +2833,6 @@ async function init() {
   $('procs-reload').addEventListener('click', () => state.procsCtx && loadProcesses(state.procsCtx));
   $('procs-all').addEventListener('change', () => state.procsCtx && renderProcesses(state.procsCtx));
   $('details-copy').addEventListener('click', copySupport);
-  $('sys-refresh').addEventListener('click', load);
   $('tab-sys').addEventListener('click', () => showView('sys'));
   $('message').addEventListener('close', () => { if ($('message').returnValue === 'ok') sendMessage(); });
   state.expert = store.get('sss.expert') === '1';
@@ -2587,8 +2860,6 @@ async function init() {
     try { localStorage.setItem('sss.tiles', on ? '1' : '0'); } catch { /* no storage: the choice is not kept */ }
     renderMachines();
   });
-  $('ins-refresh').addEventListener('click', () => loadInsights().catch(() => setStatus(t('error'), true)));
-  $('env-refresh').addEventListener('click', () => loadEnv().catch(() => setStatus(t('error'), true)));
   $('cfg').addEventListener('toggle', () => { if ($('cfg').open) loadCfg().catch(() => setStatus(t('error'), true)); });
   $('cfg-filter').addEventListener('input', renderCfg);
   $('cfg-changed').addEventListener('change', renderCfg);
@@ -2620,6 +2891,8 @@ async function init() {
     state.profile = !!me.profile;
     state.liveSeconds = me.liveSeconds ?? 0;
     state.shadow = !!me.shadow;
+    state.reports = !!me.reports;
+    state.mapPeriods = me.mapPeriods ?? ['live'];
     syncTabs();
     refreshSeconds = me.refreshSeconds || 30;
   } catch {
@@ -2646,7 +2919,7 @@ async function init() {
   if (!$('demo').hidden && shot === 'insights' && state.helpdesk) { showView('insights'); await loadInsights(); }
   if (!$('demo').hidden && shot === 'machine' && state.helpdesk) { showView('insights'); await loadInsights(); await openMachine('rds-02.demo.local'); }
   if (!$('demo').hidden && shot === 'map' && state.helpdesk) { showView('map'); await loadMap(); }
-  state.timer = setInterval(() => { if (!document.hidden && !$('confirm').open && state.view !== 'audit' && state.view !== 'env') load(); }, refreshSeconds * 1000);
+  state.timer = setInterval(() => { if (!document.hidden && !state.refreshing && !$('confirm').open && !$('report').open && state.view !== 'audit' && state.view !== 'env') load(); }, refreshSeconds * 1000);
 }
 
 init();

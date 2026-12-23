@@ -47,7 +47,7 @@ See also the [threat model](docs/THREAT-MODEL.md).
 ## Known limits
 
 - Process control, profile, policy and HDX reading (off by default) give the service account a WinRM path to the VDAs. It is limited to a JEA endpoint with five commands (only ending a process changes anything) that act on the user whose SID is passed in and never end the Citrix session processes. See [docs/PROCESSES.md](docs/PROCESSES.md#what-this-exposes-and-what-it-does-not).
-- `GET /healthz` is the only anonymous path (when opened with `install.ps1 -HealthEndpoint`); it returns only `ok`, `degraded` or `unavailable`.
+- Anonymous paths exist only when opened on request: `GET /healthz` (`install.ps1 -HealthEndpoint`; returns only `ok`, `degraded`, `unavailable` or `draining`) and `GET /metrics` (`-MetricsEndpoint`; counters, answered only to listed addresses).
 - "Log off" starts the log-off; the Broker confirms only that the operation began on the machine.
 - The audit log is a plain file. It is not tamper-proof against someone with administrator rights on the server.
 - Users can see which of their own sessions run on which machine. No other users' data is exposed.

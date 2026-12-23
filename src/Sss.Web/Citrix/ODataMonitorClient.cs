@@ -40,13 +40,24 @@ public sealed record MachineGroup(string AgentVersion, string Os, int Machines, 
 
 /// <summary>One VDA machine as the Monitor sees it. The registration and power states are Citrix' own codes (registration 1 = registered).</summary>
 public sealed record MachineInfo(string Name, string Group, string AgentVersion, string Os, int? Registration, int? Power, bool Maintenance, int? Sessions,
-    DateTimeOffset? RegistrationChanged, string? Fault, string? Id = null, DateTimeOffset? PoweredOn = null);
+    DateTimeOffset? RegistrationChanged, string? Fault, string? Id = null, DateTimeOffset? PoweredOn = null)
+{
+    /// <summary>A record the Monitor kept for a machine that most likely does not exist any more: in no delivery group, without a session, and not registered for more than 30 days.
+    /// A machine in a delivery group is never left out, however long it has been off.</summary>
+    public bool IsLeftover(DateTimeOffset now) => Group.Length == 0 && Registration != 1 && Sessions is null or 0 && !(RegistrationChanged is { } at && at > now.AddDays(-30));
+}
 
 /// <summary>A time in which a machine had lost its registration or had another fault (end null = still going on). Comes from the failure log of the Monitor, so no history of our own is kept.</summary>
 public sealed record MachineOutage(string MachineId, DateTimeOffset Start, DateTimeOffset? End, int? FaultState);
 
 /// <summary>How one connection reached the VDA: the "connected via" host (gateway) and the client name, at the time the connection was made.</summary>
 public sealed record PathSample(DateTimeOffset At, string? Via, string? Client);
+
+/// <summary>One connection of a session: when, from which device and address, and what Citrix knows about the place and the way in.</summary>
+public sealed record ConnectionRecord(string SessionKey, DateTimeOffset At, DateTimeOffset? End, string? Client, string? Address, string? Country, string? City, string? Platform, string? Via);
+
+/// <summary>Connections, newest first. Truncated = there are more than were read (the oldest ones are missing).</summary>
+public sealed record ConnectionList(IReadOnlyList<ConnectionRecord> Rows, bool Truncated);
 
 /// <summary>One application crash (process name and machine id) or one connection failure (reason as the Monitor reports it and machine id).</summary>
 public sealed record FaultRecord(string Name, string? MachineId, DateTimeOffset? At = null, string? SessionKey = null, long? UserId = null, IReadOnlyList<DetailItem>? Items = null);
@@ -119,6 +130,25 @@ public interface IMonitorClient
     /// <summary>The path of the connections made since the given time (empty when the site does not deliver the "connected via" host).</summary>
     Task<IReadOnlyList<PathSample>> GetPathSamplesAsync(DateTimeOffset since, CancellationToken ct) => Task.FromResult<IReadOnlyList<PathSample>>([]);
 
+    /// <summary>The connections of all users that were made or ended since the given time (for the map).</summary>
+    Task<ConnectionList> GetConnectionsAsync(DateTimeOffset since, CancellationToken ct) => Task.FromResult(new ConnectionList([], false));
+
+    /// <summary>The connections of one user's sessions since the given time, newest first.</summary>
+    Task<IReadOnlyList<ConnectionRecord>> GetUserConnectionsAsync(string userSid, DateTimeOffset since, CancellationToken ct) => Task.FromResult<IReadOnlyList<ConnectionRecord>>([]);
+
+    /// <summary>Whether this site has fields for the place of a client (null = not known). Citrix fills them for few on-premises sites.</summary>
+    Task<bool?> HasClientLocationAsync(CancellationToken ct) => Task.FromResult<bool?>(null);
+
+    /// <summary>The sessions that started in this time (for the daily figures). Unlike the lists above, these four reads throw when the Monitor does not answer,
+    /// and give null when the site does not record such data.</summary>
+    async Task<IReadOnlyList<MonitorSession>> GetSessionsStartedAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => (await GetRecentAsync(from, ct)).Where(s => s.Start >= from && s.Start < to).ToList();
+    Task<IReadOnlyList<FaultRecord>?> GetFailuresBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => Task.FromResult<IReadOnlyList<FaultRecord>?>(null);
+    Task<IReadOnlyList<MachineOutage>?> GetMachineOutagesBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => Task.FromResult<IReadOnlyList<MachineOutage>?>(null);
+    Task<IReadOnlyList<UsageSample>?> GetDailyUsageAsync(DateOnly day, CancellationToken ct) => Task.FromResult<IReadOnlyList<UsageSample>?>(null);
+
+    /// <summary>Kinds of data whose last query failed. Such a list is empty because nobody answered, not because there is nothing.</summary>
+    IReadOnlyCollection<string> Failing => [];
+
     /// <summary>Cost and savings samples of the machines since the given time (empty when the site does not deliver them).</summary>
     Task<IReadOnlyList<CostSample>> GetCostsAsync(DateTimeOffset since, CancellationToken ct) => Task.FromResult<IReadOnlyList<CostSample>>([]);
 
@@ -145,11 +175,25 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
 {
     [GeneratedRegex(@"^S-1-\d+(-\d+)+$")] private static partial Regex SidRegex();
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,63}$")] private static partial Regex FieldRegex();
-    [GeneratedRegex(@"^[\p{L}\p{N} ._@-]{2,64}$")] private static partial Regex SearchRegex();
+    [GeneratedRegex(@"^(?=.{2,64}$)([\p{L}\p{N} ._@-]*\\)?[\p{L}\p{N} ._@-]*$")] private static partial Regex SearchRegex();
 
     // The OData service refuses a query whose filter has too many parts ("node count limit", 400): a farm answered 20 "Id eq" terms and refused 30.
     // Every filter that lists values therefore asks in groups of this size.
     internal const int FilterTerms = 15;
+
+    // Lists of the whole site (live sessions, logons and connections of the last days) are read further than the history of one user: 100 rows come per page.
+    private const int FarmPageLimit = 30;
+    private int FarmPages => Math.Max(options.Monitor.MaxPages, FarmPageLimit);
+
+    // What could not be read the last time. Every list below stays usable without its data, but an empty list must not look like "nothing there".
+    private readonly ConcurrentDictionary<string, bool> _failing = new(StringComparer.Ordinal);
+    public IReadOnlyCollection<string> Failing => _failing.Keys.Order(StringComparer.Ordinal).ToList();
+
+    private async Task<T> ReadAsync<T>(string kind, T none, Func<Task<T>> read)
+    {
+        try { var result = await read(); _failing.TryRemove(kind, out _); return result; }
+        catch (ProviderUnavailableException) { _failing[kind] = true; return none; }
+    }
 
     // Field names from the configuration are placed into the query ($orderby), so they must be plain identifiers.
     private readonly bool _configChecked = CheckConfig(options);
@@ -301,21 +345,19 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
 
     public async Task<IReadOnlyList<FaultRecord>> GetFaultsAsync(DateTimeOffset since, CancellationToken ct)
     {
-        var iso = since.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
-        try
+        return await ReadAsync<IReadOnlyList<FaultRecord>>("faults", [], async () =>
         {
             if ((await MetaAsync(ct)).FirstOrDefault(e => e.Key.StartsWith("ApplicationFault", StringComparison.OrdinalIgnoreCase)).Value is not { } props || !props.ContainsKey("FaultReportedDate")) return [];
-            return (await PagedJsonAsync($"ApplicationFaults?$filter={Esc($"FaultReportedDate ge {iso}")}&$orderby=FaultReportedDate%20desc&$top=500", ct))
+            return (await PagedJsonAsync($"ApplicationFaults?$filter={Esc($"FaultReportedDate ge {Iso(since)}")}&$orderby=FaultReportedDate%20desc&$top=500", ct))
                 .Select(r => ToRecord(r, "FaultReportedDate", Short(Str(r, "ProcessName") ?? Str(r, "FaultingApplicationPath")?.Split('\\', '/').Last()) ?? "?")).ToList();
-        }
-        catch (ProviderUnavailableException) { return []; }
+        });
     }
 
     // The failure records differ between Citrix versions: the date and reason are taken from whichever of the usual properties the site lists.
     public async Task<IReadOnlyList<FaultRecord>> GetFailuresAsync(DateTimeOffset since, CancellationToken ct)
     {
-        var iso = since.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
-        try
+        var iso = Iso(since);
+        return await ReadAsync<IReadOnlyList<FaultRecord>>("failures", [], async () =>
         {
             if ((await MetaAsync(ct)).FirstOrDefault(e => e.Key.StartsWith("ConnectionFailureLog", StringComparison.OrdinalIgnoreCase)).Value is not { } props) return [];
             var date = new[] { "FailureDate", "CreatedDate" }.FirstOrDefault(props.ContainsKey);
@@ -330,8 +372,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
                 return codeProp is not null && TryGet(r, codeProp, out var cv) ? $"Code {cv.GetRawText()}" : "?";
             }
             return (await PagedJsonAsync($"ConnectionFailureLogs?$filter={Esc($"{date} ge {iso}")}&$orderby={date}%20desc&$top=500", ct)).Select(r => ToRecord(r, date, Name(r))).ToList();
-        }
-        catch (ProviderUnavailableException) { return []; }
+        });
     }
 
     // One record with everything the site delivers about it (shown as a detail table), plus the fields that link it to a session, user and machine.
@@ -356,21 +397,59 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
     {
         var dateField = options.Monitor.MetricsDateField;
         var query = $"Sessions?$filter={Esc("EndDate eq null")}&$expand={Esc($"{await ExpandAsync(ct)},SessionMetrics($orderby={dateField} desc;$top=3)")}";
-        return await WithLoadIndexAsync(await PagedAsync(query, ct), ct);
+        return await WithLoadIndexAsync(await PagedAsync(query, ct, FarmPages), ct);
     }
 
     public async Task<IReadOnlyList<MonitorSession>> GetRecentAsync(DateTimeOffset since, CancellationToken ct)
     {
         var iso = since.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         var expand = "Machine($select=DnsName;$expand=DesktopGroup($select=Name))";
-        return await PagedAsync($"Sessions?$filter={Esc($"StartDate ge {iso}")}&$select=SessionKey,SessionType,StartDate,EndDate,LogOnDuration,UserId,MachineId&$expand={Esc(expand)}&$orderby=StartDate%20desc", ct);
+        return await PagedAsync($"Sessions?$filter={Esc($"StartDate ge {iso}")}&$select=SessionKey,SessionType,StartDate,EndDate,LogOnDuration,UserId,MachineId&$expand={Esc(expand)}&$orderby=StartDate%20desc", ct, FarmPages);
     }
+
+    // ---- one day at a time, for the daily figures: up to 10 000 logons a day
+    private const int DayPages = 100;
+
+    public async Task<IReadOnlyList<MonitorSession>> GetSessionsStartedAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
+        await PagedAsync($"Sessions?$filter={Esc($"StartDate ge {Iso(from)} and StartDate lt {Iso(to)}")}&$select=SessionKey,SessionType,StartDate,EndDate,LogOnDuration,UserId,MachineId&$expand={Esc("Machine($select=DnsName;$expand=DesktopGroup($select=Name))")}&$orderby=StartDate%20desc", ct, DayPages);
+
+    public async Task<IReadOnlyList<FaultRecord>?> GetFailuresBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        if ((await MetaAsync(ct)).FirstOrDefault(e => e.Key.StartsWith("ConnectionFailureLog", StringComparison.OrdinalIgnoreCase)).Value is not { } props
+            || new[] { "FailureDate", "CreatedDate" }.FirstOrDefault(props.ContainsKey) is not { } date) return null;
+        return (await PagedJsonAsync($"ConnectionFailureLogs?$filter={Esc($"{date} ge {Iso(from)} and {date} lt {Iso(to)}")}", ct, DayPages)).Select(r => ToRecord(r, date, "") with { Items = null }).ToList();
+    }
+
+    public async Task<IReadOnlyList<MachineOutage>?> GetMachineOutagesBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        if (!await HasAsync("MachineFailureLog", "FailureStartDate", ct)) return null;
+        return (await PagedJsonAsync($"MachineFailureLogs?$filter={Esc($"FailureStartDate lt {Iso(to)} and (FailureEndDate ge {Iso(from)} or FailureEndDate eq null)")}", ct, DayPages))
+            .Select(r => (R: r, Id: Str(r, "MachineId"), Start: Date(r, "FailureStartDate"))).Where(x => x.Id is not null && x.Start is not null)
+            .Select(x => new MachineOutage(x.Id!, x.Start!.Value, Date(x.R, "FailureEndDate"), Int32(x.R, "FaultState"))).ToList();
+    }
+
+    /// <summary>One row per machine: the daily summary, which the Monitor files under midnight UTC.</summary>
+    public async Task<IReadOnlyList<UsageSample>?> GetDailyUsageAsync(DateOnly day, CancellationToken ct)
+    {
+        if (!await HasAsync("ResourceUtilizationSummary", "AvgPercentCpu", ct)) return null;
+        var from = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        return (await PagedJsonAsync($"ResourceUtilizationSummary?$filter={Esc($"SummaryDate ge {Iso(from)} and SummaryDate lt {Iso(from.AddDays(1))} and Granularity eq 1440")}", ct, DayPages))
+            .Where(r => Str(r, "MachineId") is not null)
+            .Select(r => new UsageSample(Str(r, "MachineId")!, Dbl(r, "AvgPercentCpu"), null, Dbl(r, "AvgUsedMemory") is { } u && Dbl(r, "AvgTotalMemory") is { } t && t > 0 ? Math.Round(u / t * 100, 1) : null, null, 1440, Date(r, "SummaryDate"))).ToList();
+    }
+
+    private readonly ConcurrentDictionary<long, (MonitorUser User, DateTimeOffset Expires)> _users = new();
 
     public async Task<IReadOnlyDictionary<long, MonitorUser>> GetUsersByIdAsync(IEnumerable<long> ids, CancellationToken ct)
     {
         var result = new Dictionary<long, MonitorUser>();
-        // in groups (see FilterTerms), and up to 600 users are resolved (the map and the lists show every live session)
-        var list = ids.Distinct().Take(600).ToList();
+        // names hardly ever change: what was read in the last hour is not asked for again
+        var now = DateTimeOffset.UtcNow;
+        var list = new List<long>();
+        foreach (var id in ids.Distinct())
+            if (_users.TryGetValue(id, out var known) && known.Expires > now) result[id] = known.User; else list.Add(id);
+        // in groups (see FilterTerms), and up to 2000 users are resolved (the map and the lists show every session)
+        if (list.Count > 2000) list.RemoveRange(2000, list.Count - 2000);
         if (list.Count == 0) return result;
         try
         {
@@ -387,6 +466,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
                     // a name without a usable SID is still shown (map, lists); it just cannot be opened as a user
                     var domain = Str(r, "Domain");
                     result[id] = new MonitorUser(string.IsNullOrEmpty(domain) ? sam : $"{domain}\\{sam}", sid is not null && SidRegex().IsMatch(sid) ? sid : "");
+                    _users[id] = (result[id], now.AddHours(1));
                 }
             }
         }
@@ -413,7 +493,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
 
     public async Task<IReadOnlyList<MachineInfo>> GetMachinesAsync(CancellationToken ct)
     {
-        try
+        return await ReadAsync<IReadOnlyList<MachineInfo>>("machines", [], async () =>
         {
             var groups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
@@ -426,14 +506,13 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
             static int? Int(JsonElement r, string n) => TryGet(r, n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var x) ? x : null;
             // the Monitor keeps records that stand for no machine any more: deleted ones (LifecycleState 1), placeholders (3) and records without any name
             static string? NameOf(JsonElement r) => Short(Str(r, "DnsName") ?? Str(r, "HostedMachineName") ?? Str(r, "Name"));
-            return (await PagedJsonAsync("Machines?$top=500", ct))
+            return (await PagedJsonAsync("Machines", ct, FarmPages))
                 .Where(r => Int(r, "LifecycleState") is not (1 or 3) && !string.IsNullOrWhiteSpace(NameOf(r)))
                 .Select(r => new MachineInfo(NameOf(r)!, Str(r, "DesktopGroupId") is { } dg ? groups.GetValueOrDefault(dg) ?? dg : "",
                 Short(Str(r, "AgentVersion")) ?? "?", Short(Str(r, "OSType")) ?? "?", Int(r, "CurrentRegistrationState"), Int(r, "CurrentPowerState"),
                 TryGet(r, "IsInMaintenanceMode", out var m) && m.ValueKind == JsonValueKind.True, Int(r, "CurrentSessionCount"),
                 Date(r, "RegistrationStateChangeDate"), TryGet(r, "FaultState", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetRawText() : null, Str(r, "Id"), Date(r, "PoweredOnDate"))).ToList();
-        }
-        catch (ProviderUnavailableException) { return []; }
+        });
     }
 
     private static double? Dbl(JsonElement e, string n) => TryGet(e, n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d) ? d : null;
@@ -448,6 +527,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         if (!await HasAsync("ResourceUtilizationSummary", "AvgPercentCpu", ct)) return [];
         // The table holds rows per minute, hour and day. One page would be filled by the finest rows of a few machines, so the daily rows (1440 minutes) are asked
         // for first, then the hourly ones, and only then anything.
+        var answered = false;
         foreach (var filter in new[] { " and Granularity eq 1440", " and Granularity eq 60", "" })
         {
             try
@@ -459,10 +539,12 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
                         double? Pct(string used) => Dbl(x.R, used) is { } u && Dbl(x.R, "AvgTotalMemory") is { } t && t > 0 ? Math.Round(u / t * 100, 1) : null;
                         return new UsageSample(x.Id!, Dbl(x.R, "AvgPercentCpu"), Dbl(x.R, "PeakPercentCpu"), Pct("AvgUsedMemory"), Pct("PeakUsedMemory"), Int32(x.R, "Granularity"), Date(x.R, "SummaryDate"));
                     }).ToList();
-                if (rows.Count > 0) return rows;
+                answered = true;
+                if (rows.Count > 0) { Mark("usage", false); return rows; }
             }
             catch (ProviderUnavailableException) { /* the next, simpler query */ }
         }
+        Mark("usage", !answered);
         return [];
     }
 
@@ -489,65 +571,103 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
 
     public async Task<IReadOnlyList<UsageSample>> GetHourlyUsageAsync(DateTimeOffset since, CancellationToken ct)
     {
-        try
+        return await ReadAsync<IReadOnlyList<UsageSample>>("hourly", [], async () =>
         {
             if (!await HasAsync("ResourceUtilizationSummary", "AvgPercentCpu", ct)) return [];
-            return (await PagedJsonAsync($"ResourceUtilizationSummary?$filter={Esc($"SummaryDate ge {Iso(since)} and Granularity eq 60")}&$top=3000", ct))
+            return (await PagedJsonAsync($"ResourceUtilizationSummary?$filter={Esc($"SummaryDate ge {Iso(since)} and Granularity eq 60")}&$orderby=SummaryDate%20desc&$top=3000", ct, FarmPages))
                 .Select(r => (R: r, Id: Str(r, "MachineId"), At: Date(r, "SummaryDate"))).Where(x => x.Id is not null && x.At is not null)
                 .Select(x => new UsageSample(x.Id!, Dbl(x.R, "AvgPercentCpu"), Dbl(x.R, "PeakPercentCpu"), null, null, 60, x.At)).ToList();
-        }
-        catch (ProviderUnavailableException) { return []; }
+        });
     }
 
     public async Task<IReadOnlyList<AppLaunch>> GetAppLaunchesAsync(DateTimeOffset since, CancellationToken ct)
     {
         // Historical launches and the ones still running; the date filter is left out in the second try in case the site does not accept it.
         var result = new List<AppLaunch>();
+        bool asked = false, answered = false;
         foreach (var (set, hasDate) in new[] { ("HistoricalApplicationLaunches", true), ("ActiveApplicationLaunches", true), ("HistoricalApplicationLaunches", false) })
         {
             if (result.Count > 0 && !hasDate) break;
             try
             {
                 if (!await HasAsync(set.Replace("Launches", "Launch"), "StartupTimeMs", ct)) continue;
+                asked = true;
                 var query = hasDate ? $"{set}?$filter={Esc($"StartDate ge {Iso(since)}")}&$select=ProcessName,StartupTimeMs,MachineId&$top=3000"
                     : $"{set}?$orderby=StartDate%20desc&$select=ProcessName,StartupTimeMs,MachineId&$top=1500";
                 result.AddRange((await PagedJsonAsync(query, ct))
                     .Select(r => (Name: Short(Str(r, "ProcessName")), Ms: Int32(r, "StartupTimeMs"), M: Str(r, "MachineId")))
                     .Where(x => x.Name is not null && x.Ms is > 0).Select(x => new AppLaunch(x.Name!, x.M, x.Ms!.Value)));
+                answered = true;
             }
             catch (ProviderUnavailableException) { /* the next try */ }
         }
+        Mark("launches", asked && !answered);
         return result;
     }
 
     public async Task<IReadOnlyList<MachineOutage>> GetMachineOutagesAsync(DateTimeOffset since, CancellationToken ct)
     {
-        try
+        return await ReadAsync<IReadOnlyList<MachineOutage>>("outages", [], async () =>
         {
             if (!await HasAsync("MachineFailureLog", "FailureStartDate", ct)) return [];
             var filter = $"FailureStartDate ge {Iso(since)} or FailureEndDate eq null";
             return (await PagedJsonAsync($"MachineFailureLogs?$filter={Esc(filter)}&$orderby=FailureStartDate%20desc&$top=2000", ct))
                 .Select(r => (R: r, Id: Str(r, "MachineId"), Start: Date(r, "FailureStartDate"))).Where(x => x.Id is not null && x.Start is not null)
                 .Select(x => new MachineOutage(x.Id!, x.Start!.Value, Date(x.R, "FailureEndDate"), Int32(x.R, "FaultState"))).ToList();
-        }
-        catch (ProviderUnavailableException) { return []; }
+        });
     }
 
     public async Task<IReadOnlyList<PathSample>> GetPathSamplesAsync(DateTimeOffset since, CancellationToken ct)
     {
-        try
+        return await ReadAsync<IReadOnlyList<PathSample>>("paths", [], async () =>
         {
             if (!await HasAsync("Connection", "ConnectedViaHostName", ct) || !await HasAsync("Connection", "EstablishmentDate", ct)) return [];
-            return (await PagedJsonAsync($"Connections?$filter={Esc($"EstablishmentDate ge {Iso(since)}")}&$select=EstablishmentDate,ConnectedViaHostName,ClientName&$top=5000", ct))
+            return (await PagedJsonAsync($"Connections?$filter={Esc($"EstablishmentDate ge {Iso(since)}")}&$select=EstablishmentDate,ConnectedViaHostName,ClientName&$orderby=EstablishmentDate%20desc&$top=5000", ct, FarmPages))
                 .Select(r => (At: Date(r, "EstablishmentDate"), Via: Short(Str(r, "ConnectedViaHostName")), Client: Short(Str(r, "ClientName"))))
                 .Where(x => x.At is not null).Select(x => new PathSample(x.At!.Value, x.Via, x.Client)).ToList();
-        }
-        catch (ProviderUnavailableException) { return []; }
+        });
+    }
+
+    // ---- where the clients are ------------------------------------------------------------------
+
+    public async Task<bool?> HasClientLocationAsync(CancellationToken ct) =>
+        (await MetaAsync(ct)).TryGetValue("Connection", out var props) ? props.ContainsKey("ClientLocationCountry") : null;
+
+    // The columns of a connection this site really has; the exact name of the type matters ("Connection", not "ConnectionFailureLog").
+    private async Task<(string Select, bool Ends)?> ConnectionFieldsAsync(CancellationToken ct)
+    {
+        if (!(await MetaAsync(ct)).TryGetValue("Connection", out var props) || !props.ContainsKey("EstablishmentDate") || !props.ContainsKey("SessionKey")) return null;
+        string[] wanted = ["SessionKey", "EstablishmentDate", "DisconnectDate", "ClientName", "ClientAddress", "ClientLocationCountry", "ClientLocationCity", options.Monitor.ClientPlatformField, "ConnectedViaHostName"];
+        return (string.Join(',', wanted.Distinct(StringComparer.OrdinalIgnoreCase).Where(props.ContainsKey)), props.ContainsKey("DisconnectDate"));
+    }
+
+    private ConnectionRecord? ToConnection(JsonElement r) => Str(r, "SessionKey") is { } key && Date(r, "EstablishmentDate") is { } at
+        ? new ConnectionRecord(key, at, Date(r, "DisconnectDate"), Short(Str(r, "ClientName")), Short(Str(r, "ClientAddress")), Short(Str(r, "ClientLocationCountry")), Short(Str(r, "ClientLocationCity")),
+            Short(Str(r, options.Monitor.ClientPlatformField)), Short(Str(r, "ConnectedViaHostName"))) : null;
+
+    public async Task<ConnectionList> GetConnectionsAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        if (await ConnectionFieldsAsync(ct) is not { } f) return new ConnectionList([], false);
+        var filter = $"EstablishmentDate ge {Iso(since)}" + (f.Ends ? $" or DisconnectDate ge {Iso(since)}" : "");
+        var rows = await PagedJsonAsync($"Connections?$filter={Esc(filter)}&$select={f.Select}&$orderby=EstablishmentDate%20desc", ct, FarmPages);
+        return new ConnectionList(rows.Select(ToConnection).OfType<ConnectionRecord>().ToList(), rows.Count >= FarmPages * 100);
+    }
+
+    public async Task<IReadOnlyList<ConnectionRecord>> GetUserConnectionsAsync(string userSid, DateTimeOffset since, CancellationToken ct)
+    {
+        if (await ConnectionFieldsAsync(ct) is not { } f || await ResolveUserIdAsync(userSid, ct) is not { } uid) return [];
+        var filter = $"UserId eq {uid.ToString(CultureInfo.InvariantCulture)} and (EndDate ge {Iso(since)} or EndDate eq null)";
+        var keys = (await PagedJsonAsync($"Sessions?$filter={Esc(filter)}&$select=SessionKey&$orderby=StartDate%20desc", ct))
+            .Select(r => Str(r, "SessionKey")).Where(k => Guid.TryParse(k, out _)).Select(k => Guid.Parse(k!).ToString("D")).Distinct().Take(300).ToList();
+        var rows = new List<ConnectionRecord>();
+        foreach (var batch in keys.Chunk(FilterTerms))
+            rows.AddRange((await PagedJsonAsync($"Connections?$filter={Esc(string.Join(" or ", batch.Select(k => $"SessionKey eq {k}")))}&$select={f.Select}", ct)).Select(ToConnection).OfType<ConnectionRecord>());
+        return rows.Where(r => r.At >= since || r.End is null || r.End >= since).OrderByDescending(r => r.At).ToList();
     }
 
     public async Task<IReadOnlyList<CostSample>> GetCostsAsync(DateTimeOffset since, CancellationToken ct)
     {
-        try
+        return await ReadAsync<IReadOnlyList<CostSample>>("costs", [], async () =>
         {
             if (!await HasAsync("MachineCostAllocationSummar", "TotalComputeCost", ct)) return [];
             return (await PagedJsonAsync($"MachineCostAllocationSummaries?$filter={Esc($"SummaryDate ge {Iso(since)}")}&$top=3000", ct))
@@ -555,8 +675,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
                 .Select(x => new CostSample(x.Id!, Short(Str(x.R, "Currency")) ?? "", Dbl(x.R, "TotalComputeCost") ?? 0, Dbl(x.R, "TotalStorageCost") ?? 0,
                     (Dbl(x.R, "TotalAutoscaleComputeSavings") ?? 0) + (Dbl(x.R, "TotalAutoscaleStorageSavings") ?? 0) + (Dbl(x.R, "TotalEndUserComputeSavings") ?? 0) + (Dbl(x.R, "TotalEndUserStorageSavings") ?? 0),
                     Int32(x.R, "Granularity"))).ToList();
-        }
-        catch (ProviderUnavailableException) { return []; }
+        });
     }
 
     public async Task<IReadOnlyList<IReadOnlyList<DetailItem>>> GetLhcAsync(CancellationToken ct)
@@ -569,39 +688,45 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         catch (ProviderUnavailableException) { return []; }
     }
 
+    private void Mark(string kind, bool failed) { if (failed) _failing[kind] = true; else _failing.TryRemove(kind, out _); }
+
     // A few pages of plain records (no MonitorSession mapping).
-    private async Task<List<JsonElement>> PagedJsonAsync(string firstRelative, CancellationToken ct)
+    private async Task<List<JsonElement>> PagedJsonAsync(string firstRelative, CancellationToken ct, int? pages = null)
     {
+        var limit = pages ?? options.Monitor.MaxPages;
         var result = new List<JsonElement>();
         Uri? next = null;
         var baseUri = http.BaseAddress!;
-        for (var page = 0; page == 0 || (next is not null && page < options.Monitor.MaxPages); page++)
+        for (var page = 0; page == 0 || (next is not null && page < limit); page++)
         {
             JsonDocument doc;
             if (next is null) (doc, baseUri) = await GetJsonWithBaseAsync(firstRelative, ct);
             else doc = await GetJsonAsync(next, ct);
             using var _doc = doc;
             if (doc.RootElement.TryGetProperty("value", out var arr) && arr.ValueKind == JsonValueKind.Array) result.AddRange(arr.EnumerateArray().Select(e => e.Clone()));
-            next = null;
-            if (doc.RootElement.TryGetProperty("@odata.nextLink", out var nl) && nl.GetString() is { } link && Uri.TryCreate(baseUri, link, out var candidate)
-                && string.Equals(candidate.Host, baseUri.Host, StringComparison.OrdinalIgnoreCase)) next = new Uri(baseUri, candidate.PathAndQuery);
+            next = NextOf(doc.RootElement, "@odata.nextLink", baseUri);
         }
         return result;
     }
+
+    // The address of the next page. Links to other hosts are never followed; scheme and port stay those of the configured address (Monitor may advertise http://).
+    private static Uri? NextOf(JsonElement e, string property, Uri baseUri) =>
+        e.TryGetProperty(property, out var nl) && nl.ValueKind == JsonValueKind.String && nl.GetString() is { } link && Uri.TryCreate(baseUri, link, out var candidate)
+        && string.Equals(candidate.Host, baseUri.Host, StringComparison.OrdinalIgnoreCase) ? new Uri(baseUri, candidate.PathAndQuery) : null;
 
     public async Task<IReadOnlyList<MonitorSession>> GetEndedAsync(string userSid, DateTimeOffset since, CancellationToken ct)
     {
         if (await ResolveUserIdAsync(userSid, ct) is not { } uid) return [];
         var iso = since.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         var query = $"Sessions?$filter={Esc($"UserId eq {uid.ToString(CultureInfo.InvariantCulture)} and EndDate ge {iso}")}" +
-                    $"&$expand={Esc(await ExpandAsync(ct))}&$orderby=EndDate%20desc&$top=100";
+                    $"&$expand={Esc(await ExpandAsync(ct))}&$orderby=EndDate%20desc";
         return await PagedAsync(query, ct);
     }
 
     public async Task<IReadOnlyList<MonitorSession>> GetAllLiveAsync(CancellationToken ct)
     {
         var connection = $"CurrentConnection($select=ClientName,ClientAddress{await ClientFieldsAsync(ct)})";
-        return await PagedAsync($"Sessions?$filter={Esc("EndDate eq null")}&$select=SessionKey,SessionType,StartDate,UserId&$expand={Esc(connection)}", ct);
+        return await PagedAsync($"Sessions?$filter={Esc("EndDate eq null")}&$select=SessionKey,SessionType,StartDate,UserId&$expand={Esc(connection)}", ct, FarmPages);
     }
 
     public async Task<IReadOnlyList<MonitorUser>> FindUsersAsync(string query, int max, CancellationToken ct)
@@ -609,7 +734,10 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         // The text goes into an OData string literal: only plain characters are allowed (no quotes at all).
         if (!SearchRegex().IsMatch(query)) throw new ArgumentException("Invalid search text.", nameof(query));
         var q = query.ToLowerInvariant();
-        var filter = $"contains(tolower(UserName),'{q}') or contains(tolower(Upn),'{q}')";
+        // DOMAIN\name: the Monitor keeps both parts apart
+        var cut = q.IndexOf('\\');
+        var filter = cut < 0 ? $"contains(tolower(UserName),'{q}') or contains(tolower(Upn),'{q}')"
+            : string.Join(" and ", new[] { cut > 0 ? $"startswith(tolower(Domain),'{q[..cut]}')" : null, cut < q.Length - 1 ? $"contains(tolower(UserName),'{q[(cut + 1)..]}')" : null }.OfType<string>());
         using var doc = await GetJsonAsync(
             $"Users?$filter={Esc(filter)}&$select=Sid,UserName,Upn,Domain&$top={Math.Clamp(max, 1, 100)}", ct);
 
@@ -643,12 +771,13 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         return id;
     }
 
-    private async Task<IReadOnlyList<MonitorSession>> PagedAsync(string firstRelative, CancellationToken ct)
+    private async Task<IReadOnlyList<MonitorSession>> PagedAsync(string firstRelative, CancellationToken ct, int? pages = null)
     {
+        var limit = pages ?? options.Monitor.MaxPages;
         var result = new List<MonitorSession>();
         Uri? next = null;
         Uri baseUri = http.BaseAddress!;
-        for (var page = 0; page == 0 || (next is not null && page < options.Monitor.MaxPages); page++)
+        for (var page = 0; page == 0 || (next is not null && page < limit); page++)
         {
             JsonDocument doc;
             if (next is null) (doc, baseUri) = await GetJsonWithBaseAsync(firstRelative, ct);
@@ -656,12 +785,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
             using var _doc = doc;
             if (doc.RootElement.TryGetProperty("value", out var arr) && arr.ValueKind == JsonValueKind.Array)
                 result.AddRange(arr.EnumerateArray().Select(Parse).Where(s => s is not null)!);
-
-            next = null;
-            if (doc.RootElement.TryGetProperty("@odata.nextLink", out var nl) && nl.GetString() is { } link
-                && Uri.TryCreate(baseUri, link, out var candidate)
-                && string.Equals(candidate.Host, baseUri.Host, StringComparison.OrdinalIgnoreCase))   // never follow links to other hosts
-                next = new Uri(baseUri, candidate.PathAndQuery);   // keep scheme and port of the configured address (Monitor may advertise http://)
+            next = NextOf(doc.RootElement, "@odata.nextLink", baseUri);
         }
         return result;
     }
@@ -824,7 +948,8 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
 
         var filter = Esc($"UserId eq {uid.ToString(CultureInfo.InvariantCulture)} and SessionKey eq {key}");
         var expand = Esc($"Machine($expand=DesktopGroup),CurrentConnection,SessionMetrics($orderby={dateField} desc;$top=240)");
-        using var doc = await GetJsonAsync($"Sessions?$filter={filter}&$expand={expand}&$top=1", ct);
+        var (sessionDoc, baseUri) = await GetJsonWithBaseAsync($"Sessions?$filter={filter}&$expand={expand}&$top=1", ct);
+        using var doc = sessionDoc;
         if (!doc.RootElement.TryGetProperty("value", out var arr) || arr.ValueKind != JsonValueKind.Array || arr.GetArrayLength() == 0)
             return null;
         var s = arr[0];
@@ -851,12 +976,24 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
                 foreach (var p in Props(dg)) if (full || GroupBasics.Contains(p.Name, StringComparer.OrdinalIgnoreCase)) Add("machine", p.Name, p.Value, "DesktopGroup.");
         }
 
-        var series = BuildSeries(s, out var latest);
+        var unavailable = new List<string>();
+        // the service hands out at most 100 samples at once and a link to the rest
+        var metricRows = TryGet(s, "SessionMetrics", out var firstMetrics) && firstMetrics.ValueKind == JsonValueKind.Array ? firstMetrics.EnumerateArray().ToList() : [];
+        try
+        {
+            for (var next = NextOf(s, "SessionMetrics@odata.nextLink", baseUri); next is not null && metricRows.Count < SeriesSamples;)
+            {
+                using var more = await GetJsonAsync(next, ct);
+                if (more.RootElement.TryGetProperty("value", out var mv) && mv.ValueKind == JsonValueKind.Array) metricRows.AddRange(mv.EnumerateArray().Select(e => e.Clone()));
+                next = NextOf(more.RootElement, "@odata.nextLink", baseUri);
+            }
+        }
+        catch (ProviderUnavailableException) { unavailable.Add("history"); }   // the newest samples are there, older ones are missing
+        var series = BuildSeries(metricRows, out var latest);
         if (latest is { } l)
             foreach (var p in Props(l)) Add("metrics", p.Name, p.Value);
 
         var tables = new List<DetailTable>();
-        var unavailable = new List<string>();
         var connectionRecords = new List<Dictionary<string, object?>>();
         if (TryGet(s, "CurrentConnection", out var curConn)) connectionRecords.Add(LogonWaterfallBuilder.Flatten(curConn));
         foreach (var (id, set) in OptionalParts)
@@ -897,10 +1034,10 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
 
         // Applications started inside the session (uberAgent data in the Monitor), the client device and the VDA over time
         try { if (await LaunchRowsAsync(key, ct) is { Count: > 0 } launches) tables.Add(new DetailTable("launches", launches)); }
-        catch (ProviderUnavailableException) { /* the site does not deliver them: no table */ }
-        series = [.. series, .. await ExtraSeriesAsync("EndpointMetrics", $"SessionKey eq {key}", "Endpoint.", null, ct),
+        catch (ProviderUnavailableException) { if (await KnownAsync("ActiveApplicationLaunch", ct)) unavailable.Add("launches"); /* a site without them: no table */ }
+        series = [.. series, .. await ExtraSeriesAsync("EndpointMetrics", $"SessionKey eq {key}", "Endpoint.", null, unavailable, ct),
             .. (Str(s, "MachineId") is { } mid && Guid.TryParse(mid, out var mg)
-                ? await ExtraSeriesAsync("ResourceUtilization", $"MachineId eq {mg:D}", "Vda.", VdaMap, ct) : [])];
+                ? await ExtraSeriesAsync("ResourceUtilization", $"MachineId eq {mg:D}", "Vda.", VdaMap, unavailable, ct) : [])];
 
         string[] order = ["session", "logon", "client", "network", "machine", "technical"];
         var groups = order.Where(buckets.ContainsKey).Select(id => new DetailGroup(id, buckets[id])).ToList();
@@ -1017,9 +1154,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         {
             try
             {
-                using var doc = await GetJsonAsync($"{set}?$filter={Esc($"SessionGUID eq {literal}")}&$top=200", ct);
-                if (!doc.RootElement.TryGetProperty("value", out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
-                foreach (var r in arr.EnumerateArray())
+                foreach (var r in await PagedJsonAsync($"{set}?$filter={Esc($"SessionGUID eq {literal}")}&$top=200", ct))
                 {
                     if (Str(r, "ProcessGUID") is { } pg && !seen.Add(pg)) continue;
                     var items = LaunchColumns.Select(c => TryGet(r, c, out var v) ? Format(c, v) : null).OfType<DetailItem>().ToList();
@@ -1042,14 +1177,13 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
 
     /// <summary>Numeric columns of a record set as series, oldest first. <paramref name="map"/> overrides the columns; without it every numeric column
     /// except ids and keys is used. Series that are always 0 are left out. A site without the set simply gets no series.</summary>
-    private async Task<List<DetailSeries>> ExtraSeriesAsync(string set, string filter, string prefix, Func<JsonElement, IEnumerable<(string Name, double Value)>>? map, CancellationToken ct)
+    private async Task<List<DetailSeries>> ExtraSeriesAsync(string set, string filter, string prefix, Func<JsonElement, IEnumerable<(string Name, double Value)>>? map, List<string> unavailable, CancellationToken ct)
     {
         try
         {
-            using var doc = await GetJsonAsync($"{set}?$filter={Esc(filter)}&$orderby={options.Monitor.MetricsDateField}%20desc&$top=240", ct);
-            if (!doc.RootElement.TryGetProperty("value", out var arr) || arr.ValueKind != JsonValueKind.Array) return [];
+            var samples = await PagedJsonAsync($"{set}?$filter={Esc(filter)}&$orderby={options.Monitor.MetricsDateField}%20desc&$top={SeriesSamples}", ct);
             var byName = new Dictionary<string, List<double[]>>();
-            foreach (var r in arr.EnumerateArray().Select(e => (Date: Date(e, options.Monitor.MetricsDateField), E: e)).Where(x => x.Date is not null).OrderBy(x => x.Date))
+            foreach (var r in samples.Select(e => (Date: Date(e, options.Monitor.MetricsDateField), E: e)).Where(x => x.Date is not null).OrderBy(x => x.Date))
             {
                 var values = map is not null ? map(r.E)
                     : Props(r.E).Where(p => p.Value.ValueKind == JsonValueKind.Number && IsMeasurement(p.Name))
@@ -1063,8 +1197,18 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
             }
             return byName.Where(kv => kv.Value.Any(p => p[1] != 0)).Select(kv => new DetailSeries(prefix + kv.Key, UnitOf(kv.Key), kv.Value)).ToList();
         }
-        catch (ProviderUnavailableException) { return []; }
+        catch (ProviderUnavailableException)
+        {
+            // a site without this record set has nothing to report; one that lists it and fails says so
+            if (await KnownAsync(set.TrimEnd('s'), ct)) unavailable.Add(set);
+            return [];
+        }
     }
+
+    // Samples per curve in the expert view (about two hours at one sample per 30 seconds, a day at one per five minutes).
+    private const int SeriesSamples = 240;
+
+    private async Task<bool> KnownAsync(string entity, CancellationToken ct) => (await MetaAsync(ct)).Keys.Any(k => k.StartsWith(entity, StringComparison.OrdinalIgnoreCase));
 
     private static string UnitOf(string name) => name.Contains("Percent", StringComparison.OrdinalIgnoreCase) ? "%" : name.StartsWith("Throughput", StringComparison.OrdinalIgnoreCase) ? "kbit/s" : "";
 
@@ -1188,13 +1332,11 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
     }
 
     /// <summary>One series per numeric metric column (oldest first); columns that are always 0 are left out.</summary>
-    private List<DetailSeries> BuildSeries(JsonElement session, out JsonElement? latest)
+    private List<DetailSeries> BuildSeries(IReadOnlyList<JsonElement> metrics, out JsonElement? latest)
     {
         latest = null;
         var result = new List<DetailSeries>();
-        if (!TryGet(session, "SessionMetrics", out var metrics) || metrics.ValueKind != JsonValueKind.Array) return result;
-
-        var samples = metrics.EnumerateArray()
+        var samples = metrics
             .Select(e => (Date: Date(e, options.Monitor.MetricsDateField), E: e))
             .Where(x => x.Date is not null)
             .OrderBy(x => x.Date).ToList();

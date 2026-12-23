@@ -43,6 +43,7 @@ function Get-BrokerSession {
 function Stop-BrokerSession {
     [CmdletBinding()]
     param([string]$AdminAddress, [Parameter(Mandatory)]$InputObject)
+    if ($InputObject.Uid -eq $env:SSS_FAKE_STOP_FAILS) { throw 'The session could not be ended.' }
     [void]$script:Stopped.Add([int64]$InputObject.Uid)
 }
 

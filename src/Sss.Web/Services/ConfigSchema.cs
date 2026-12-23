@@ -23,6 +23,12 @@ public static partial class ConfigSchema
         ["Audit:Sinks:Syslog:Format"] = ["Json", "Cef"],
         ["Audit:Sinks:Syslog:Framing"] = ["Newline", "OctetCount"],
         ["Audit:Sinks:Http:Format"] = ["Ndjson", "JsonArray", "SplunkHec", "ElasticBulk", "Text"],
+        ["Environment:Locations:Kind"] = ["", "Office", "Home", "Vpn", "Other"],
+        ["Alerts:Kinds"] = ["Registration", "Logon", "Load", "Failures", "Citrix"],
+        ["Notify:Language"] = ["en", "de"],
+        ["Notify:Webhooks:Format"] = ["Teams", "Text"],
+        ["Notify:Webhooks:Topics"] = ["Alerts", "Reports"],
+        ["Notify:Mail:Topics"] = ["Alerts", "Reports"],
     };
 
     private static readonly string[] StreamValues = ["audit", "ops"];

@@ -15,6 +15,9 @@ public sealed class SessionService(ISessionProvider provider, AuditLog audit, Ti
         ["30d"] = TimeSpan.FromDays(30),
     };
 
+    /// <summary>Audit detail when Citrix gave no answer: the action was requested, whether it took effect is not known.</summary>
+    public const string NotConfirmed = "no confirmation from Citrix; the action may have taken effect";
+
     public async Task<SessionsResponse> GetAsync(UserIdentity user, TimeSpan window, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
@@ -54,13 +57,22 @@ public sealed class SessionService(ISessionProvider provider, AuditLog audit, Ti
                 break;
         }
 
-        var done = targets.Count == 0 ? [] : await provider.LogoffAsync(user, targets, ct);
+        foreach (var uid in rejected)
+            audit.Write(new AuditEntry($"{prefix}:selected", user, uid, "rejected-not-owned-or-not-live", remoteIp, actor, reason));
+
+        // From here on the action counts, whether the browser still waits or not: a closed tab must neither stop it halfway nor cost the record.
+        IReadOnlyList<string> done;
+        try { done = targets.Count == 0 ? [] : await provider.LogoffAsync(user, targets, CancellationToken.None); }
+        catch
+        {
+            foreach (var uid in targets)
+                audit.Write(new AuditEntry($"{prefix}:{scope.ToString().ToLowerInvariant()}", user, uid, "failed", remoteIp, actor, reason, NotConfirmed));
+            throw;
+        }
 
         foreach (var uid in targets)
             audit.Write(new AuditEntry($"{prefix}:{scope.ToString().ToLowerInvariant()}", user, uid,
                 done.Contains(uid) ? "success" : "failed", remoteIp, actor, reason));
-        foreach (var uid in rejected)
-            audit.Write(new AuditEntry($"{prefix}:selected", user, uid, "rejected-not-owned-or-not-live", remoteIp, actor, reason));
 
         // One helpdesk request that ends many sessions at once is reported separately, so a sink can notify someone.
         if (actor is not null && options is not null && options.Helpdesk.BulkAlertThreshold > 0 && done.Count >= options.Helpdesk.BulkAlertThreshold)

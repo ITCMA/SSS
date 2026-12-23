@@ -33,6 +33,11 @@ public class ConfigValidatorTests
     [InlineData("""{"Sss":{"Metrics":{"AllowedIps":["10.0.0.0/99x"]}}}""", "AllowedIps")]
     [InlineData("""{"Sss":{"StoreFrontUrl":"javascript:alert(1)"}}""", "StoreFrontUrl")]
     [InlineData("""{"Sss":{"RateLimit":{"LogoffRequestsPerMinute":0}}}""", "RateLimit")]
+    [InlineData("""{"Sss":{"Notify":{"Webhooks":[{"Name":"ops","Url":"not an address"}]}}}""", "Notify:Webhooks 'ops'")]
+    [InlineData("""{"Sss":{"Notify":{"Webhooks":[{"Url":"https://a/b","Topics":["Alarm"]}]}}}""", "unknown topic")]
+    [InlineData("""{"Sss":{"Notify":{"Mail":{"Host":"mail","From":"sss@demo.local"}}}}""", "no recipient")]
+    [InlineData("""{"Sss":{"Notify":{"Mail":{"Host":"mail","From":"nobody","To":["a@demo.local"]}}}}""", "From")]
+    [InlineData("""{"Sss":{"Alerts":{"Kinds":["Weather"]}}}""", "unknown kind")]
     public void Wrong_values_are_errors_with_a_clear_message(string json, string part) =>
         Assert.Contains(Errors(json), m => m.Contains(part, StringComparison.OrdinalIgnoreCase));
 

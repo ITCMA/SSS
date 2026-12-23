@@ -34,7 +34,7 @@ Eine lokale Site liefert keinen Standort: Die Citrix-Cloud leitet ihn aus der Cl
 }
 ```
 
-Eine Sitzung gehört zum Standort mit dem **genauesten** passenden Netz (ein `/24` schlägt ein `/16`); alles andere steht als „nicht zugeordnet“. Die Tabelle zeigt Sitzungen, Geräte und Benutzer je Standort. Eine Weltkarte gibt es bewusst nicht: Für interne Netze würde sie nichts Wahres zeigen, und eine Tabelle beantwortet die Frage schneller.
+Eine Sitzung gehört zum Standort mit dem **genauesten** passenden Netz (ein `/24` schlägt ein `/16`); alles andere steht als „nicht zugeordnet“. Die Tabelle zeigt Sitzungen, Geräte und Benutzer je Standort. Mit Land und Stadt erscheinen dieselben Netze auch auf der [Karte](MAP.de.md#woher-die-orte-kommen).
 
 ### Standorte laut Citrix
 

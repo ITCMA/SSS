@@ -133,6 +133,10 @@ public sealed class InstanceRegistry(SssOptions options, string contentRoot, str
         }
     }
 
+    /// <summary>Of several servers the first one (by name) that is online does the work that must be done only once. Without a server list this is always the one.</summary>
+    public bool IsFirst() => !Enabled || View().Where(v => v.State == "online").Select(v => v.Server).Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault() is not { } first
+        || first.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>All servers that reported, plus the expected ones that did not. The reference configuration is the one most
     /// online servers have; a server with another one shows which sections differ.</summary>
     public IReadOnlyList<InstanceView> View()

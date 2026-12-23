@@ -465,6 +465,24 @@ public class BrokerWorkerPoolTests
         Assert.Contains("1; Remove-Item *", res.Rejected);
     }
 
+    [Theory]
+    [InlineData("101", "102")]   // the failing one first: the other is still ended and reported
+    [InlineData("102", "101")]
+    public async Task A_session_that_cannot_be_ended_does_not_hide_the_others(string first, string second)
+    {
+        if (!PwshAvailable()) return;
+        Environment.SetEnvironmentVariable("SSS_FAKE_STOP_FAILS", "102");
+        try
+        {
+            using var pool = Pool();
+            var res = await pool.LogoffAsync(Alice, [first, second], default);
+            Assert.Equal(["101"], res.Accepted);
+            Assert.Equal(["102"], res.Rejected);
+            await Assert.ThrowsAsync<ProviderUnavailableException>(() => pool.LogoffAsync(Alice, ["102"], default));
+        }
+        finally { Environment.SetEnvironmentVariable("SSS_FAKE_STOP_FAILS", null); }
+    }
+
     [Fact]
     public async Task Processes_come_from_the_machine_of_the_users_own_session()
     {

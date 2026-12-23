@@ -2,7 +2,7 @@
 
 [English](AUDIT.md)
 
-Jede Aktion, die etwas ändert oder fremde Daten ansieht, kommt ins Audit-Protokoll: **wer** es getan hat (immer die Person, die geklickt hat, auch bei eigenen Aktionen), **an wem**, **wann**, **von wo**, auf **welchem Server** und in welcher **Anfrage**. Die Ticketnummer oder der Grund, den der Helpdesk eingegeben hat, gehört dazu ([Rollen](ROLES.de.md#ticketnummer-oder-grund-pflicht)).
+Jede Aktion, die etwas ändert oder fremde Daten ansieht, kommt ins Audit-Protokoll: **wer** es getan hat (immer die Person, die geklickt hat, auch bei eigenen Aktionen), **an wem**, **wann**, **von wo**, auf **welchem Server** und in welcher **Anfrage**. Die Ticketnummer oder der Grund, den der Helpdesk eingegeben hat, gehört dazu ([Rollen](ROLES.de.md#ticketnummer-oder-grund-optional-auf-wunsch-pflicht)).
 
 Die virtuellen Desktops werden täglich neu gebaut, dort wird deshalb nichts protokolliert. SSS schreibt das Protokoll selbst, auf den Webservern (die dauerhaft sind), und kopiert es an zentrale Ziele.
 
@@ -43,11 +43,11 @@ Ein JSON-Objekt pro Zeile:
 | `server`, `requestId` | der SSS-Server und die Anfrage, um einen Klick durch alle Logs zu verfolgen |
 | `chain` | Hash-Kette, siehe Integrität |
 
-Aktionen: `logoff:*`, `helpdesk-logoff:*`, `helpdesk-message`, `helpdesk:search`, `helpdesk:list-all`, `helpdesk:view`, `helpdesk:details`, die Übersichten, die Benutzer nennen (`helpdesk:insights`, `helpdesk:map`, `helpdesk:machine`, `helpdesk:records`, `helpdesk:user-summary`), `shadow`, `hdx-info`, `live-info` (Live-Messung; einmal je zehn Minuten pro Betrachter und Sitzung), `list-processes`, `end-process`, `profile-info`, `audit:view`, `audit:export` und der Alarm `alert:bulk-logoff`. Nachschlagen wird pro Helpdesk-Mitarbeiter und Benutzer nur alle fünf Minuten einmal protokolliert, damit die automatische Aktualisierung das Protokoll nicht überflutet.
+Aktionen: `logoff:*`, `helpdesk-logoff:*`, `helpdesk-message`, `helpdesk:search`, `helpdesk:list-all`, `helpdesk:view`, `helpdesk:details`, die Übersichten, die Benutzer nennen (`helpdesk:insights`, `helpdesk:map`, `helpdesk:machine`, `helpdesk:records`, `helpdesk:user-summary`, `helpdesk:user-places`, `helpdesk:reports`), `problem-report` und `problem-report:done`, `shadow`, `hdx-info`, `live-info` (Live-Messung; einmal je zehn Minuten pro Betrachter und Sitzung), `list-processes`, `end-process`, `profile-info`, `audit:view`, `audit:export` und der Alarm `alert:bulk-logoff`. Nachschlagen wird pro Helpdesk-Mitarbeiter und Benutzer nur alle fünf Minuten einmal protokolliert, damit die automatische Aktualisierung das Protokoll nicht überflutet.
 
 ## Integrität
 
-Jede Zeile enthält den SHA-256 aus dem Kettenwert der vorherigen Zeile und dem eigenen Text. Eine geänderte, entfernte oder eingefügte Zeile in der Mitte einer Datei bricht die Kette. Der Audit-Reiter (**Integrität prüfen**) prüft die lokalen Dateien des Servers, mit dem du verbunden bist. Zwei Worker-Prozesse eines IIS-Recyclings schreiben nacheinander (die Datei wird exklusiv geöffnet), die Kette bleibt also intakt.
+Jede Zeile enthält den SHA-256 aus dem Kettenwert der vorherigen Zeile und dem eigenen Text. Eine geänderte, entfernte oder eingefügte Zeile in der Mitte einer Datei bricht die Kette. Der Audit-Reiter (**Integrität prüfen**) prüft die lokalen Dateien des Servers, mit dem du verbunden bist. Zwei Worker-Prozesse eines IIS-Recyclings schreiben nacheinander (immer nur ein Schreiber), die Kette bleibt also intakt. SSS kann schreiben, während eine Datei gelesen wird; ein eigenes Werkzeug, das diese Dateien liest, muss sie so öffnen, dass Schreiben erlaubt bleibt (`Get-Content` tut das), sonst schlägt das Schreiben nach zwei Sekunden fehl.
 
 Grenzen: Das Entfernen der *letzten* Zeilen einer Datei ist allein an der Datei nicht erkennbar. Dafür ist die zentrale Kopie da: Ein Ziel, das der Webserver nur ergänzen darf (UNC-Ordner mit Recht *nur anfügen*, SIEM), hält den Beweis. Gib der App-Pool-Identität im zentralen Ordner kein Löschrecht.
 

@@ -36,7 +36,7 @@ An on-premises site delivers no location: Citrix' cloud derives it from the clie
 }
 ```
 
-A session belongs to the location with the **most specific** matching network (a `/24` wins over a `/16`); everything else is listed as "not assigned". The table shows sessions, devices and users per location. There is deliberately no world map: for internal networks it would show nothing true, and a table answers the question faster.
+A session belongs to the location with the **most specific** matching network (a `/24` wins over a `/16`); everything else is listed as "not assigned". The table shows sessions, devices and users per location. With a country and a city the same networks also appear on the [map](MAP.md#where-the-places-come-from).
 
 ### Locations reported by Citrix
 

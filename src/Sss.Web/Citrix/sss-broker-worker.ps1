@@ -101,35 +101,50 @@ function Get-UserSessions([string]$sid) {
 function Stop-UserSessions([string]$sid, $uids) {
     $accepted = @()
     $rejected = @()
+    $lastError = $null
+    $inARow = 0
     foreach ($uid in $uids) {
         $u = [string]$uid
         if ($u -notmatch $UidPattern) { $rejected += $u; continue }
-        $session = Invoke-Broker { param($c) Get-BrokerSession -AdminAddress $c -Uid ([int64]$u) -ErrorAction SilentlyContinue }
-        $session = @($session) | Select-Object -First 1
-        # Second ownership check, independent of the web application
-        if ($session -and $session.UserSID -eq $sid) {
-            Invoke-Broker { param($c) Stop-BrokerSession -AdminAddress $c -InputObject $session } | Out-Null
-            $accepted += $u
-        } else {
-            $rejected += $u
-        }
+        # One session that cannot be ended must not hide what happened to the others: go on and report it as not done.
+        # After two errors in a row the controllers are the problem; the rest is not tried.
+        if ($inARow -ge 2) { $rejected += $u; continue }
+        try {
+            $session = Invoke-Broker { param($c) Get-BrokerSession -AdminAddress $c -Uid ([int64]$u) -ErrorAction SilentlyContinue }
+            $session = @($session) | Select-Object -First 1
+            # Second ownership check, independent of the web application
+            if ($session -and $session.UserSID -eq $sid) {
+                Invoke-Broker { param($c) Stop-BrokerSession -AdminAddress $c -InputObject $session -ErrorAction Stop } | Out-Null
+                $accepted += $u
+            } else {
+                $rejected += $u
+            }
+            $inARow = 0
+        } catch { $lastError = $_; $inARow++; $rejected += $u }
     }
+    if ($lastError -and $accepted.Count -eq 0) { throw $lastError }
     return @{ accepted = @($accepted); rejected = @($rejected) }
 }
 
 function Send-UserMessage([string]$sid, $uids, [string]$title, [string]$text) {
     $accepted = @()
+    $lastError = $null
+    $inARow = 0
     foreach ($uid in $uids) {
         $u = [string]$uid
-        if ($u -notmatch $UidPattern) { continue }
-        $session = Invoke-Broker { param($c) Get-BrokerSession -AdminAddress $c -Uid ([int64]$u) -ErrorAction SilentlyContinue }
-        $session = @($session) | Select-Object -First 1
-        # same independent ownership check as for log-off
-        if ($session -and $session.UserSID -eq $sid) {
-            Invoke-Broker { param($c) Send-BrokerSessionMessage -AdminAddress $c -InputObject $session -MessageStyle Information -Title $title -Text $text } | Out-Null
-            $accepted += $u
-        }
+        if ($u -notmatch $UidPattern -or $inARow -ge 2) { continue }
+        try {
+            $session = Invoke-Broker { param($c) Get-BrokerSession -AdminAddress $c -Uid ([int64]$u) -ErrorAction SilentlyContinue }
+            $session = @($session) | Select-Object -First 1
+            # same independent ownership check as for log-off
+            if ($session -and $session.UserSID -eq $sid) {
+                Invoke-Broker { param($c) Send-BrokerSessionMessage -AdminAddress $c -InputObject $session -MessageStyle Information -Title $title -Text $text -ErrorAction Stop } | Out-Null
+                $accepted += $u
+            }
+            $inARow = 0
+        } catch { $lastError = $_; $inARow++ }
     }
+    if ($lastError -and $accepted.Count -eq 0) { throw $lastError }
     return @{ accepted = @($accepted) }
 }
 

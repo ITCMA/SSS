@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>SSS – Session Self Service</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="app.css">
   <script src="worldmap.js" defer></script>
   <script src="insightcharts.js" defer></script>
@@ -61,7 +62,10 @@
 
     <!-- Helpdesk: find a user or pick one from all sessions of the farm -->
     <section id="hd" hidden aria-labelledby="hd-h">
-      <h2 id="hd-h" data-i18n="hdTitle">Helpdesk</h2>
+      <div class="section-head">
+        <h2 id="hd-h" data-i18n="hdTitle">Helpdesk</h2>
+        <span class="fresh"><span class="age muted"></span><button type="button" id="hd-refresh" class="refreshbtn" data-i18n="refresh">Refresh</button></span>
+      </div>
       <form id="hd-search" class="toolbar">
         <label class="grow">
           <span data-i18n="hdSearchLabel">Find a user</span>
@@ -71,6 +75,14 @@
       </form>
       <ul id="hd-users" class="userlist" aria-live="polite"></ul>
       <p id="hd-nousers" class="muted" hidden data-i18n="hdNoUsers">No user found.</p>
+
+      <!-- Problems users reported (only when "Report a problem" is switched on) -->
+      <div id="hd-reports" hidden>
+        <h3 id="hd-reports-h"></h3>
+        <div id="hd-reports-open" class="reports"></div>
+        <p id="hd-reports-none" class="muted" hidden data-i18n="repNone">No open reports.</p>
+        <details id="hd-reports-done" class="fold"><summary></summary><div class="reports"></div></details>
+      </div>
 
       <div class="section-head">
         <h3 data-i18n="hdAllTitle">All live sessions</h3>
@@ -88,7 +100,7 @@
     <section id="sys" hidden aria-labelledby="sys-h">
       <div class="section-head">
         <h2 id="sys-h" data-i18n="statusTitle">System status</h2>
-        <button type="button" id="sys-refresh" data-i18n="refresh">Refresh</button>
+        <span class="fresh"><span class="age muted"></span><button type="button" id="sys-refresh" class="refreshbtn" data-i18n="refresh">Refresh</button></span>
       </div>
       <div class="table-wrap"><table id="sys-table"><caption class="sr" data-i18n="statusTitle"></caption><thead></thead><tbody></tbody></table></div>
       <details id="cfg" class="cfg">
@@ -108,25 +120,32 @@
     <section id="map" hidden aria-labelledby="map-h">
       <div class="section-head">
         <h2 id="map-h" data-i18n="mapTitle">Map</h2>
-        <button type="button" id="map-refresh" data-i18n="refresh">Refresh</button>
+        <span class="fresh"><span class="age muted"></span><button type="button" id="map-refresh" class="refreshbtn" data-i18n="refresh">Refresh</button></span>
       </div>
-      <p class="muted" data-i18n="mapIntro">Live sessions by the location Citrix reports for the client. Zoom with the wheel or the buttons, move the map by dragging.</p>
-      <p id="map-demo" class="muted" hidden></p>
-      <form id="map-search" class="mapbar" role="search">
-        <label class="sr" for="map-q" data-i18n="mapSearchLabel">Search user, device, city</label>
-        <input id="map-q" type="search" autocomplete="off" data-i18n-ph="mapSearchPh" placeholder="Search user, device, machine or city">
-        <button type="submit" data-i18n="mapGo">Show</button>
-        <span class="mapzoom">
-          <button type="button" id="map-zoom-in" data-i18n-aria="mapZoomIn" aria-label="Zoom in">+</button>
-          <button type="button" id="map-zoom-out" data-i18n-aria="mapZoomOut" aria-label="Zoom out">−</button>
-          <button type="button" id="map-reset" data-i18n="mapResetView">Whole world</button>
-        </span>
-      </form>
+      <p class="muted" data-i18n="mapIntro">Where the devices connect from.</p>
+      <div class="mapbar">
+        <div id="map-periods" class="seg" role="group" data-i18n-aria="range" aria-label="Period"></div>
+        <form id="map-search" class="grow" role="search">
+          <label class="sr" for="map-q" data-i18n="mapSearchLabel">Search user, device, city</label>
+          <input id="map-q" type="search" autocomplete="off" data-i18n-ph="mapSearchPh" placeholder="Search user, device, machine or city">
+          <button type="submit" data-i18n="mapGo">Show</button>
+        </form>
+      </div>
+      <div id="map-facts" class="mapfacts" aria-live="polite"></div>
       <div id="map-results"></div>
-      <div class="mapbox"><svg id="map-svg" viewBox="0 110 3600 1390" role="application" tabindex="0" data-i18n-aria="mapAria" aria-label="World map of live sessions; arrow keys move, plus and minus zoom"></svg></div>
-      <p id="map-total" class="muted"></p>
+      <div class="mapgrid">
+        <div class="mapbox"><svg id="map-svg" viewBox="0 110 3600 1390" role="application" tabindex="0" data-i18n-aria="mapAria" aria-label="World map of the devices; arrow keys move, plus and minus zoom"></svg>
+          <div class="mapzoom">
+            <button type="button" id="map-zoom-in" data-i18n-aria="mapZoomIn" aria-label="Zoom in">+</button>
+            <button type="button" id="map-zoom-out" data-i18n-aria="mapZoomOut" aria-label="Zoom out">−</button>
+            <button type="button" id="map-reset" data-i18n-aria="mapResetView" aria-label="Whole world">⤢</button>
+          </div>
+        </div>
+        <div id="map-side" class="mapside"></div>
+      </div>
+      <div id="map-user" class="mapplace" hidden aria-live="polite"></div>
       <div id="map-place" class="mapplace" hidden aria-live="polite"></div>
-      <p id="map-nonelocated" class="muted" hidden role="status"></p>
+      <div id="map-why" class="mapwhy" hidden></div>
       <div id="map-located" hidden></div>
       <div id="map-unlocated" hidden></div>
       <p class="muted mapcredit" data-i18n="mapCredit">Map data: Natural Earth (public domain) and GeoNames (CC BY 4.0, geonames.org), bundled with SSS. No position data leaves the server.</p>
@@ -137,43 +156,38 @@
     <section id="insights" hidden aria-labelledby="ins-h">
       <div class="section-head">
         <h2 id="ins-h" data-i18n="insTitle">Insights</h2>
-        <button type="button" id="ins-refresh" data-i18n="refresh">Refresh</button>
+        <span class="fresh"><span class="age muted"></span><button type="button" id="ins-refresh" class="refreshbtn" data-i18n="refresh">Refresh</button></span>
       </div>
-      <p id="ins-asof" class="muted"></p>
-      <p class="muted" data-i18n="insIntro">What is conspicuous right now, read from the Citrix Monitor.</p>
+      <p class="muted" data-i18n="insIntro">What needs attention, and why.</p>
+      <p id="ins-missing" class="missing" hidden role="status"></p>
+
+      <h3 data-i18n="todayTitle">What is different today than usual?</h3>
+      <ul id="ins-today" class="hints" aria-live="polite"></ul>
+      <p id="ins-today-note" class="muted todaynote"></p>
+
+      <h3 data-i18n="insNowTitle">What needs attention now?</h3>
+      <ul id="ins-findings" class="hints"></ul>
+      <p id="ins-none" class="muted" hidden data-i18n="insNone"></p>
+      <details id="ins-hints" class="fold" hidden><summary></summary><ul id="ins-hintlist" class="hints"></ul></details>
+
+      <div id="ins-trend">
+        <div class="section-head"><h3 data-i18n="trendTitle">Overall view and trend</h3><div id="trend-periods" class="seg" role="group" data-i18n-aria="insPeriod" aria-label="Period"></div></div>
+        <p id="trend-verdict" class="trendverdict" aria-live="polite"></p>
+        <div class="table-wrap"><table id="trend-table"><caption class="sr" data-i18n="trendTitle"></caption><thead></thead><tbody></tbody></table></div>
+        <div id="trend-movers" class="trendmovers"></div>
+        <div id="trend-people" class="trendmovers"></div>
+        <p id="trend-note" class="muted todaynote"></p>
+      </div>
+
+      <h3 data-i18n="insDayTitle">The last 24 hours</h3>
       <div id="ins-kpi" class="kpis"></div>
       <div id="ins-day" class="daybox"></div>
-      <div id="ins-health" class="chrow"></div>
-      <div id="ins-heat"></div>
-      <h3 data-i18n="insGroupCards">Delivery groups at a glance</h3>
-      <div id="ins-groupcards" class="gcards"></div>
-      <h3 data-i18n="insFindings">Conspicuous now</h3>
-      <ul id="ins-findings" class="hints"></ul>
-      <p id="ins-none" class="muted" hidden data-i18n="insNone">Nothing conspicuous: all measured values are within the limits.</p>
-      <h3 data-i18n="insGroups">Logon time per delivery group (last 7 days)</h3>
-      <div id="ins-groupbars"></div>
-      <div id="ins-grouptrend" class="trendbox"></div>
-      <div class="table-wrap"><table id="ins-groups"><caption class="sr" data-i18n="insGroups"></caption><thead></thead><tbody></tbody></table></div>
-      <h3 data-i18n="ovInsTitle">Parallel sessions</h3>
-      <p class="muted" data-i18n="ovInsNote">Users whose sessions overlapped in the last days (only sessions that started in this period are compared).</p>
-      <p id="ins-ov-none" class="muted" hidden data-i18n="ovInsNone">No parallel sessions found.</p>
-      <div class="table-wrap"><table id="ins-ov"><caption class="sr" data-i18n="ovInsTitle"></caption><thead></thead><tbody></tbody></table></div>
-      <h3 data-i18n="insDisconnected">Disconnected sessions</h3>
-      <p id="ins-disc-none" class="muted" hidden data-i18n="insDiscNone">No disconnected sessions.</p>
-      <div class="table-wrap"><table id="ins-disc"><caption class="sr" data-i18n="insDisconnected"></caption><thead></thead><tbody></tbody></table></div>
-      <div class="section-head">
-        <h3 data-i18n="insFaults">Application crashes</h3>
-        <label><span data-i18n="insPeriod">Period</span> <select id="ins-faults-hours" class="ins-hours"></select></label>
-      </div>
-      <p id="ins-faults-none" class="muted" hidden data-i18n="insRecNone">Nothing recorded in this period (or the site does not deliver these records).</p>
-      <div class="table-wrap"><table id="ins-faults"><caption class="sr" data-i18n="insFaults"></caption><thead></thead><tbody></tbody></table></div>
-      <div class="section-head">
-        <h3 data-i18n="insFailures">Connection failures</h3>
-        <label><span data-i18n="insPeriod">Period</span> <select id="ins-failures-hours" class="ins-hours"></select></label>
-      </div>
-      <p id="ins-failures-none" class="muted" hidden data-i18n="insRecNone">Nothing recorded in this period (or the site does not deliver these records).</p>
-      <div class="table-wrap"><table id="ins-failures"><caption class="sr" data-i18n="insFailures"></caption><thead></thead><tbody></tbody></table></div>
-      <h3 data-i18n="insMachines">Machines</h3>
+
+      <h3 data-i18n="insGroupsTitle">How are the delivery groups doing?</h3>
+      <p class="muted" data-i18n="insGroupsHint"></p>
+      <div class="table-wrap"><table id="ins-groups"><caption class="sr" data-i18n="insGroupsTitle"></caption><thead></thead><tbody></tbody></table></div>
+
+      <h3 data-i18n="insMachinesTitle">How are the machines doing?</h3>
       <div id="ins-machines-wrap">
         <div class="mbar">
           <label class="sr" for="ins-mq" data-i18n="insMachineSearch">Search machines</label>
@@ -183,36 +197,71 @@
           <span id="ins-mcount" class="muted" aria-live="polite"></span>
         </div>
         <div id="ins-tiles"></div>
-        <div class="table-wrap"><table id="ins-machines"><caption class="sr" data-i18n="insMachines"></caption><thead></thead><tbody></tbody></table></div>
+        <p id="ins-leftovers" class="muted" hidden></p>
+        <details class="fold" id="ins-mtable"><summary data-i18n="insAsTable">All machines as a table</summary><div class="table-wrap"><table id="ins-machines"><caption class="sr" data-i18n="insMachines"></caption><thead></thead><tbody></tbody></table></div></details>
+        <details class="fold"><summary data-i18n="insStrips">Load of the machines over the day</summary>
+          <p class="muted" data-i18n="insStripsHelp"></p>
+          <div id="ins-strips" class="strips"></div>
+        </details>
       </div>
-      <h3 data-i18n="insStrips">Load of the machines over the day</h3>
-      <p class="muted" data-i18n="insStripsHelp"></p>
-      <div id="ins-strips" class="strips"></div>
-      <h3 data-i18n="insUsage">Machine load, last 7 days</h3>
-      <p class="muted" data-i18n="insUsageHelp"></p>
-      <div id="ins-usage-chart"></div>
-      <p id="ins-usage-none" class="muted" hidden data-i18n="insUsageNone">The site delivers no utilisation data.</p>
-      <div class="table-wrap"><table id="ins-usage"><caption class="sr" data-i18n="insUsage"></caption><thead></thead><tbody></tbody></table></div>
-      <h3 data-i18n="insAppStarts">Application start times, last 7 days</h3>
-      <p class="muted" data-i18n="insStartsHelp"></p>
-      <div id="ins-starts-chart"></div>
-      <p id="ins-starts-none" class="muted" hidden data-i18n="insStartsNone">The site delivers no application start times.</p>
-      <div class="table-wrap"><table id="ins-starts"><caption class="sr" data-i18n="insAppStarts"></caption><thead></thead><tbody></tbody></table></div>
-      <h3 data-i18n="insCosts">Costs, last 30 days</h3>
-      <p class="muted" data-i18n="insCostsHelp"></p>
-      <div id="ins-costs-chart"></div>
-      <p id="ins-costs-none" class="muted" hidden data-i18n="insCostsNone">The site delivers no cost data.</p>
-      <div class="table-wrap"><table id="ins-costs"><caption class="sr" data-i18n="insCosts"></caption><thead></thead><tbody></tbody></table></div>
-      <h3 data-i18n="insTimeline">What changed, last 7 days</h3>
-      <p class="muted" data-i18n="insTimelineHelp"></p>
-      <p id="ins-timeline-none" class="muted" hidden data-i18n="insTimelineNone">No changes recorded.</p>
-      <div class="table-wrap"><table id="ins-timeline"><caption class="sr" data-i18n="insTimeline"></caption><thead></thead><tbody></tbody></table></div>
+
+      <div id="ins-crash">
+      <div class="section-head">
+        <h3 data-i18n="insFaultsTitle">Which applications crash?</h3>
+        <label><span data-i18n="insPeriod">Period</span> <select id="ins-faults-hours" class="ins-hours"></select></label>
+      </div>
+      <p id="ins-faults-none" class="muted" hidden data-i18n="insRecNone"></p>
+      <div class="table-wrap"><table id="ins-faults"><caption class="sr" data-i18n="insFaults"></caption><thead></thead><tbody></tbody></table></div>
+      </div>
+      <div id="ins-fail">
+      <div class="section-head">
+        <h3 data-i18n="insFailuresTitle">Why do connections fail?</h3>
+        <label><span data-i18n="insPeriod">Period</span> <select id="ins-failures-hours" class="ins-hours"></select></label>
+      </div>
+      <p id="ins-failures-none" class="muted" hidden data-i18n="insRecNone"></p>
+      <div class="table-wrap"><table id="ins-failures"><caption class="sr" data-i18n="insFailures"></caption><thead></thead><tbody></tbody></table></div>
+      </div>
+
+      <h3 data-i18n="insMoreTitle">Further evaluations</h3>
+      <details class="fold" id="ins-f-disc"><summary><span data-i18n="insDisconnected">Disconnected sessions</span> <span class="count" id="ins-disc-n"></span></summary>
+        <p id="ins-disc-none" class="muted" hidden data-i18n="insDiscNone"></p>
+        <div class="table-wrap"><table id="ins-disc"><caption class="sr" data-i18n="insDisconnected"></caption><thead></thead><tbody></tbody></table></div>
+      </details>
+      <details class="fold" id="ins-f-ov"><summary><span data-i18n="ovInsTitle">Parallel sessions</span> <span class="count" id="ins-ov-n"></span></summary>
+        <p class="muted" data-i18n="ovInsNote"></p>
+        <p id="ins-ov-none" class="muted" hidden data-i18n="ovInsNone"></p>
+        <div class="table-wrap"><table id="ins-ov"><caption class="sr" data-i18n="ovInsTitle"></caption><thead></thead><tbody></tbody></table></div>
+      </details>
+      <details class="fold"><summary data-i18n="chHeatTitle">When do users log on?</summary><div id="ins-heat"></div></details>
+      <details class="fold"><summary data-i18n="insUsage">Machine load, last 7 days</summary>
+        <p class="muted" data-i18n="insUsageHelp"></p>
+        <div id="ins-usage-chart"></div>
+        <p id="ins-usage-none" class="muted" hidden data-i18n="insUsageNone"></p>
+        <div class="table-wrap"><table id="ins-usage"><caption class="sr" data-i18n="insUsage"></caption><thead></thead><tbody></tbody></table></div>
+      </details>
+      <details class="fold"><summary data-i18n="insAppStarts">Application start times, last 7 days</summary>
+        <p class="muted" data-i18n="insStartsHelp"></p>
+        <div id="ins-starts-chart"></div>
+        <p id="ins-starts-none" class="muted" hidden data-i18n="insStartsNone"></p>
+        <div class="table-wrap"><table id="ins-starts"><caption class="sr" data-i18n="insAppStarts"></caption><thead></thead><tbody></tbody></table></div>
+      </details>
+      <details class="fold"><summary data-i18n="insCosts">Costs, last 30 days</summary>
+        <p class="muted" data-i18n="insCostsHelp"></p>
+        <div id="ins-costs-chart"></div>
+        <p id="ins-costs-none" class="muted" hidden data-i18n="insCostsNone"></p>
+        <div class="table-wrap"><table id="ins-costs"><caption class="sr" data-i18n="insCosts"></caption><thead></thead><tbody></tbody></table></div>
+      </details>
+      <details class="fold"><summary data-i18n="insTimeline">What changed, last 7 days</summary>
+        <p class="muted" data-i18n="insTimelineHelp"></p>
+        <p id="ins-timeline-none" class="muted" hidden data-i18n="insTimelineNone"></p>
+        <div class="table-wrap"><table id="ins-timeline"><caption class="sr" data-i18n="insTimeline"></caption><thead></thead><tbody></tbody></table></div>
+      </details>
     </section>
 
     <section id="env" hidden aria-labelledby="env-h">
       <div class="section-head">
         <h2 id="env-h" data-i18n="envTitle">Environment</h2>
-        <button type="button" id="env-refresh" data-i18n="refresh">Refresh</button>
+        <span class="fresh"><span class="age muted"></span><button type="button" id="env-refresh" class="refreshbtn" data-i18n="refresh">Refresh</button></span>
       </div>
       <p class="muted" data-i18n="envIntro">Live sessions of the whole site, counts only.</p>
       <div id="env-tiles" class="auditgrid"></div>
@@ -283,10 +332,12 @@
           <span data-i18n="filter">Filter</span>
           <input id="filter" type="search" autocomplete="off" data-i18n-ph="filterPlaceholder">
         </label>
-        <button type="button" id="refresh" data-i18n="refresh">Refresh</button>
+        <span class="fresh"><span class="age muted"></span><button type="button" id="refresh" class="refreshbtn" data-i18n="refresh">Refresh</button></span>
       </section>
 
       <section id="user-summary" class="usersummary" hidden aria-labelledby="user-summary-h"><h2 id="user-summary-h" class="sr" data-i18n="sumHeading">History of the user</h2><div id="user-summary-body"></div></section>
+
+      <section id="user-places" class="usersummary places" hidden aria-labelledby="user-places-h"></section>
 
       <section id="overlap" class="overlap" hidden aria-labelledby="overlap-h"></section>
 
@@ -294,6 +345,7 @@
         <div class="section-head">
           <h2 id="live-h" data-i18n="liveTitle">Your sessions</h2>
           <div class="bulk">
+            <button type="button" id="report-open" hidden data-i18n="repButton">Report a problem</button>
             <button type="button" id="logoff-disc" class="danger-outline" hidden data-i18n="logoffDisconnected">Log off all disconnected</button>
             <button type="button" id="logoff-all" class="danger-outline" hidden data-i18n="logoffAll">Log off all</button>
           </div>
@@ -397,6 +449,23 @@
       <div class="actions">
         <button value="cancel" formnovalidate data-i18n="cancel">Cancel</button>
         <button value="ok" id="message-ok" data-i18n="hdSend">Send</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="report" aria-labelledby="report-h">
+    <form method="dialog" id="report-form">
+      <h2 id="report-h" data-i18n="repTitle">Report a problem to the helpdesk</h2>
+      <label for="report-session" class="fieldlabel" data-i18n="repSession">Which session is it about?</label>
+      <select id="report-session"></select>
+      <label for="report-kind" class="fieldlabel" data-i18n="repKind">What is the problem?</label>
+      <select id="report-kind"></select>
+      <label for="report-text" class="fieldlabel" data-i18n="repText">Description (optional)</label>
+      <textarea id="report-text" rows="4" maxlength="500" data-i18n-ph="repTextPh"></textarea>
+      <p class="muted" data-i18n="repSent"></p>
+      <div class="actions">
+        <button value="cancel" formnovalidate data-i18n="cancel">Cancel</button>
+        <button value="ok" id="report-ok" data-i18n="repSend">Send report</button>
       </div>
     </form>
   </dialog>

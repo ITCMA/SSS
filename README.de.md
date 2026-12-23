@@ -1,6 +1,11 @@
 # SSS – Session Self Service
 
-[English version](README.md)
+[![Release](https://img.shields.io/github/v/release/ITCMA/SSS)](https://github.com/ITCMA/SSS/releases/latest)
+[![CI](https://github.com/ITCMA/SSS/actions/workflows/ci.yml/badge.svg)](https://github.com/ITCMA/SSS/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/ITCMA/SSS/actions/workflows/codeql.yml/badge.svg)](https://github.com/ITCMA/SSS/actions/workflows/codeql.yml)
+[![Lizenz](https://img.shields.io/github/license/ITCMA/SSS)](LICENSE)
+
+[English version](README.md) · [Schnellstart](docs/QUICKSTART.de.md) · [Einrichtung](docs/SETUP.de.md) · [Bilder](docs/GALLERY.de.md) · [Changelog](CHANGELOG.md)
 
 **Deine Benutzer lösen ihre Citrix-Probleme selbst, in Sekunden. Dein Helpdesk sieht mit einem Klick, *warum* eine Sitzung langsam ist.**
 
@@ -12,6 +17,7 @@ SSS ist ein kleines, schnelles Web-Portal für **Citrix Virtual Apps and Desktop
 </p>
 <p align="center"><em>Demodaten: die Übersicht eines Benutzers und die Weltkarte des Helpdesks. <a href="docs/GALLERY.de.md">Mehr Bilder</a></em></p>
 
+> [!NOTE]
 > **Status: stabil (1.0).** Durchgängig getestet auf Testfarmen mit Citrix Virtual Apps and Desktops **2203, 2402, 2507 und 2607 (LTSR)** (jeweils ein Delivery Controller). **Preview**, umgesetzt, aber noch nicht in einer echten Umgebung geprüft: [mehrere Delivery Controller und mehrere Webserver](docs/MULTI-SERVER.de.md), [Citrix Cloud](docs/CLOUD.de.md) und die Erkennung von Citrix Profile Management. Die Oberfläche ist auf Englisch und Deutsch verfasst; Französisch, Spanisch und Chinesisch sind **maschinell übersetzt** (Korrekturen willkommen). Ausprobieren geht ohne Citrix: Der eingebaute Demo-Modus braucht nur das .NET SDK. Was stabil bleibt: [Versionierung und Kompatibilität](docs/COMPATIBILITY.de.md).
 
 ## Für deine Benutzer: sich selbst helfen, mit einem Klick
@@ -47,8 +53,9 @@ Mitglieder der AD-Gruppen der [Rollen](docs/ROLES.de.md) bekommen einen **Helpde
 - **Profilanalyse, auf dem VDA gelesen**: lokal, servergespeichert, Citrix Profile Management oder **FSLogix**; Container- und Ordnergröße; ein **Ordnerbaum** wie bei TreeSize und die **größten Dateien**; Ordnerumleitung; FSLogix- und UPM-Einstellungen samt Ausschlüssen; dazu **Befunde mit Empfehlung** (Container fast voll, Outlook- oder Teams-Caches, persönliche Daten im Profil, fehlende Ausschlüsse, alte lokale Profile, ...).
 - **Anwendungen und Prozesse beenden** einer Sitzung über einen eingeschränkten Endpunkt auf den VDAs (standardmäßig aus).
 - **„Support-Info kopieren“** legt die wichtigsten Fakten einer Sitzung für ein Ticket in die Zwischenablage.
-- **Insights-Reiter**: was gerade auffällig ist (langsame Verbindungen und Anmeldungen, nicht registrierte oder ausgelastete Maschinen), Diagramme im Stil von Director (Kennzahlen mit Verlauf, Gesundheitswert, Wochen-Heatmap, Anmeldezeit je Gruppe, Auslastung, Startzeiten, Kosten), Maschinenübersicht und die letzten 30 Tage eines Benutzers auf einen Blick ([docs/INSIGHTS.de.md](docs/INSIGHTS.de.md)). Benutzer sehen ihre Sitzungen als übersichtliche Karten.
-- **Karte**: alle Live-Sitzungen auf einer Weltkarte mit Zoom bis zur einzelnen Sitzung und Live-Suche nach Benutzern, Geräten und Orten, Ortsnamen, Flug in Geräte-Wolken und Info-Box beim Überfahren; die Kartendaten sind enthalten, nichts geht an einen Kartendienst ([docs/MAP.de.md](docs/MAP.de.md)).
+- **Insights-Reiter**: was heute anders ist als sonst, was jetzt Aufmerksamkeit braucht, Gesamtblick und Tendenz über 7, 30 oder 90 Tage, die letzten 24 Stunden auf einer Zeitachse, Bereitstellungsgruppen und Maschinen mit dem Grund ihres Status, Abstürze und Verbindungsfehler, eingeklappt darunter Auslastung, Startzeiten, Kosten und Änderungen ([docs/INSIGHTS.de.md](docs/INSIGHTS.de.md)). Benutzer sehen ihre eigenen Sitzungen als übersichtliche Karten.
+- **Karte**: von wo sich Geräte verbinden, live oder über bis zu 30 Tage, mit den letzten Standorten eines Benutzers (Büro, Homeoffice, unterwegs). Orte kommen von Citrix oder aus den eigenen Netzen; nichts geht an einen Kartendienst ([docs/MAP.de.md](docs/MAP.de.md)).
+- **Benachrichtigungen und Problemmeldungen** (optional): Teams, Chat oder E-Mail, wenn eine Maschine die Registrierung verliert oder Anmeldungen langsam werden, und ein Knopf, mit dem Benutzer ein Problem samt Diagnosedaten melden ([docs/NOTIFICATIONS.de.md](docs/NOTIFICATIONS.de.md)).
 - **Umgebungs-Reiter** für Admins, mit Diagrammen und Tabellen: Workspace-App-Versionen und Plattformen aller Live-Sitzungen, Sitzungen je Standort, VDA-Maschinen nach Zustand und Agent-Version, die am häufigsten gestarteten Anwendungen, dazu ein Hinweis für Benutzer mit veraltetem Client.
 - **Citrix Cloud (DaaS)**: ein Nur-Lese-Modus, der statt eines Delivery Controllers den Monitor-Dienst der Cloud liest ([docs/CLOUD.de.md](docs/CLOUD.de.md)), noch nicht gegen einen echten Mandanten getestet.
 - **Statusseite** mit Live-Prüfungen statt Suche in der Ereignisanzeige; **Audit-Protokoll** für jede Suche, Ansicht, Abmeldung, Nachricht und Prozessaktion: wer was an wem getan hat, mit Hash-Kette, einem **Audit-Reiter** für den Auditor und Kopien an einen **zentralen Ort** (UNC-Ordner, Syslog/CEF, HTTP/SIEM, SNMP).
@@ -58,6 +65,17 @@ Mitglieder der AD-Gruppen der [Rollen](docs/ROLES.de.md) bekommen einen **Helpde
   <img src="docs/img/environment-light.png" alt="Reiter Umgebung mit Diagrammen zu Plattformen, Standorten, VDA-Maschinen und Anwendungen" width="49%">
 </p>
 <p align="center"><em>Insights: was gerade auffällt; und der Umgebungs-Reiter</em></p>
+
+## So funktioniert es
+
+```mermaid
+flowchart LR
+  U["Benutzer und Helpdesk<br/>Browser"] -- "HTTPS, Windows-Anmeldung" --> S["SSS<br/>eine IIS-Anwendung"]
+  S -- "Broker SDK" --> D["Delivery Controller<br/>Live-Sitzungen, Aktionen"]
+  S -- "Monitor OData" --> M["Citrix Monitor<br/>Verlauf, Qualität"]
+  S -. "JEA, optional" .-> V["VDA<br/>Prozesse, Profil, HDX, Live-Werte"]
+  S --> A["Audit-Protokoll<br/>lokal und zentral"]
+```
 
 ## Warum SSS
 
@@ -94,34 +112,62 @@ ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5080 dotnet 
 
 ## Dokumentation
 
-| | |
+### Einrichten
+
+| Seite | Inhalt |
 |---|---|
-| [Parallele Sitzungen](docs/PARALLEL.de.md) | Hinweis, wenn sich Sitzungen eines Benutzers überschneiden (gemeinsames Profil) |
 | [Schnellstart](docs/QUICKSTART.de.md) | was wohin, Parameter, solide Grundkonfiguration |
 | [Einrichtungsanleitung](docs/SETUP.de.md) | von null zu einem laufenden SSS: Dienstkonto, Installation, Anbindung, Helpdesk |
 | [Voraussetzungen](docs/REQUIREMENTS.de.md) | Software, Konten, Citrix, Ports |
 | [Konfigurationsreferenz](docs/CONFIGURATION.de.md) | jede Option mit Standardwert und Bedeutung |
 | [Berechtigungen auf einen Blick](docs/PERMISSIONS.de.md) | wer braucht welches Recht, wo und warum |
-| [Betrieb](docs/OPERATIONS.de.md) | Update, Health-Probe, Statusseite, Audit-Protokoll, Fehlersuche |
-| [Fernunterstützung](docs/SHADOW.de.md) | Sitzung spiegeln aus SSS, Starter auf dem Helpdesk-PC |
+
+### Nutzen
+
+| Seite | Inhalt |
+|---|---|
+| [Insights](docs/INSIGHTS.de.md) | Auffälligkeiten, Gruppenvergleich, Benutzer-Verlauf, Karten |
+| [Karte](docs/MAP.de.md) | live und bis 30 Tage, letzte Standorte eines Benutzers, eigene Netze, Datenschutz |
+| [Benachrichtigungen und Problemmeldungen](docs/NOTIFICATIONS.de.md) | Teams, Chat, E-Mail; „Problem melden“ für Benutzer |
 | [HDX-Reiter](docs/HDX.de.md) | Kanäle aus den Richtlinien, Live-Werte des VDA, Director-Link |
-| [Anwendungen, Prozesse und Profile](docs/PROCESSES.de.md) | der JEA-Endpunkt auf den VDAs, Einrichtung, Sicherheit |
+| [Fernunterstützung](docs/SHADOW.de.md) | Sitzung spiegeln aus SSS, Starter auf dem Helpdesk-PC |
+| [Parallele Sitzungen](docs/PARALLEL.de.md) | Hinweis, wenn sich Sitzungen eines Benutzers überschneiden (gemeinsames Profil) |
+| [Umgebung](docs/ENVIRONMENT.de.md) | Client-Versionen und Standorte, Hinweis bei veraltetem Client |
+| [Bildergalerie](docs/GALLERY.de.md) | alle Bilder, mit einem Skript neu erzeugt |
+
+### Betreiben und erweitern
+
+| Seite | Inhalt |
+|---|---|
+| [Betrieb](docs/OPERATIONS.de.md) | Update, Health-Probe, Statusseite, Audit-Protokoll, Fehlersuche |
 | [Rollen](docs/ROLES.de.md) | Helpdesk-Stufen, Auditor, Admin, optionale Ticketnummer |
 | [Audit-Protokoll und zentrales Logging](docs/AUDIT.de.md) | wer hat was getan, Ziele (UNC, Syslog/CEF, HTTP, SNMP), Integrität |
-| [Insights](docs/INSIGHTS.de.md) | Auffälligkeiten, Gruppenvergleich, Benutzer-Verlauf, Karten |
-| [Karte](docs/MAP.de.md) | Live-Sitzungen auf einer Weltkarte, Suche, Datenschutz |
-| [Bildergalerie](docs/GALLERY.de.md) | alle Bilder, mit einem Skript neu erzeugt |
-| [Citrix Cloud](docs/CLOUD.de.md) | DaaS, nur lesend: Einrichtung, Grenzen |
-| [Umgebung](docs/ENVIRONMENT.de.md) | Client-Versionen und Standorte, Hinweis bei veraltetem Client |
+| [Anwendungen, Prozesse und Profile](docs/PROCESSES.de.md) | der JEA-Endpunkt auf den VDAs, Einrichtung, Sicherheit |
 | [Delivery Controller](docs/CONTROLLERS.de.md) | Erkennung, Lastverteilung, virtuelle Adresse |
 | [Mehrere Controller und Server](docs/MULTI-SERVER.de.md) | Serverliste, Konfigurationsabgleich, Ausleiten, Load Balancer, Kerberos-Alias, Monitor über HTTPS |
-| [Datenquellen](docs/DATA-SOURCES.de.md) | woher die Daten kommen und wie die Qualität bewertet wird |
+| [Citrix Cloud](docs/CLOUD.de.md) | DaaS, nur lesend: Einrichtung, Grenzen |
+
+### Verstehen und mitwirken
+
+| Seite | Inhalt |
+|---|---|
 | [Architektur](docs/ARCHITECTURE.de.md) | Bausteine und Abläufe |
+| [Datenquellen](docs/DATA-SOURCES.de.md) | woher die Daten kommen und wie die Qualität bewertet wird |
 | [Versionierung und Kompatibilität](docs/COMPATIBILITY.de.md), [Changelog](CHANGELOG.md) | was stabil ist, wie du aktualisierst |
 | [Bedrohungsanalyse](docs/THREAT-MODEL.de.md), [Sicherheitsrichtlinie](SECURITY.md) | was SSS schützt und wie du Probleme meldest |
 | [Mitwirken](CONTRIBUTING.md) | Entwicklung, Tests, Bildschirmfotos |
 
 ## Roadmap
+
+- [ ] Die Preview-Funktionen (mehrere Controller und Webserver, Citrix Cloud, Profile Management) und die zentralen Audit-Ziele in echten Umgebungen prüfen
+- [ ] Mehrere Citrix-Sites in einer Ansicht
+- [ ] Freundliches „Schließen“ einer Anwendung (braucht einen Helfer in der Sitzung des Benutzers)
+- [ ] Engere eigene Citrix-Rolle für das Dienstkonto ([so leitest du sie her](docs/PERMISSIONS.de.md#die-rolle-enger-fassen-offen-vor-10))
+- [ ] Citrix Cloud: Abmelden und Nachrichten über die DaaS-REST-API
+- [ ] Langzeitverlauf (Wochen und Monate) mit einer optionalen kleinen Datenbank (SQL) zusätzlich zur Variante nur mit Dateien
+
+<details>
+<summary>Schon erledigt (12)</summary>
 
 - [x] Citrix-Provider: Live-Sitzungen und Abmelden über das Broker-SDK (vorgewärmte Windows-PowerShell-5.1-Worker), Verlauf über Monitor-OData
 - [x] Getestet auf CVAD 2203, 2402, 2507 und 2607 (ein Delivery Controller)
@@ -132,16 +178,11 @@ ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5080 dotnet 
 - [x] Rollen (Helpdesk-Stufen, Auditor, Admin), optionale Ticketnummer
 - [x] Zentrales Audit-Protokoll mit Hash-Kette, Ziele (UNC, Syslog/CEF, HTTP, SNMP) und Audit-Reiter
 - [x] Controller-Erkennung und Lastverteilung, Serverliste mit Abweichungsprüfung, Konfigurations-Schema und -Prüfung
-- [ ] Die Preview-Funktionen (mehrere Controller und Webserver, Citrix Cloud, Profile Management) und die zentralen Audit-Ziele in echten Umgebungen prüfen
-- [ ] Mehrere Citrix-Sites in einer Ansicht
-- [ ] Freundliches „Schließen“ einer Anwendung (braucht einen Helfer in der Sitzung des Benutzers)
-- [ ] Engere eigene Citrix-Rolle für das Dienstkonto ([so leitest du sie her](docs/PERMISSIONS.de.md#die-rolle-enger-fassen-offen-vor-10))
 - [x] Citrix-Cloud-Backend (DaaS), nur lesend ([Beschreibung](docs/CLOUD.de.md)), noch nicht gegen einen echten Mandanten getestet
-- [ ] Citrix Cloud: Abmelden und Nachrichten über die DaaS-REST-API
 - [x] Insights: Zeitleiste „Was hat sich geändert“, Gesundheitswert je Benutzer und Maschine, Auslastung der Maschinen, Anwendungsstartzeiten, Kostenansicht
 - [x] Verfügbarkeit der Maschinen (7 Tage) aus dem Ausfallprotokoll des Monitors und Verbindungsweg je Tag, ohne eigene Datenbank
-- [ ] Langzeitverlauf (Wochen und Monate) mit einer optionalen kleinen Datenbank (SQL) zusätzlich zur Variante nur mit Dateien
-- [x] 1.0
+
+</details>
 
 ## Lizenz
 

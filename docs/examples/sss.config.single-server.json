@@ -9,6 +9,13 @@
     "Roles": {
       "Level2Group": "CORP\\SSS-Helpdesk",
       "AuditorGroup": "CORP\\SSS-Auditors"
+    },
+    "Privacy": {
+      "UserNamesInInsights": true,
+      "UserNamesOnMap": true,
+      "UserNamesInTrend": true,
+      "TrendUserDays": 90,
+      "TrendMinPeople": 1
     }
   }
 }

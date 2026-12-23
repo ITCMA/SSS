@@ -8,7 +8,50 @@
 
 Der Reiter **Insights** beantwortet „Was ist gerade auffällig?“, ohne eine Sitzung zu öffnen. Er liest den Citrix Monitor und braucht keine zusätzliche Einrichtung. Das Ergebnis wird eine Minute zwischengespeichert.
 
-**Jetzt auffällig** listet, das Schwerste zuerst (jeweils mit Symbol und Text, nicht nur mit Farbe):
+### Aufbau des Reiters
+
+| Teil | Beantwortet |
+|---|---|
+| **Was ist heute anders als sonst?** | Sätze statt Diagramme: Anmeldezeit, Zahl der Anmeldungen, Abstürze und Fehler im Vergleich mit den Tagen davor, und woher die Abweichung kommt |
+| **Was braucht jetzt Aufmerksamkeit?** | Probleme mit Knopf zum Benutzer oder zu den Sitzungen; nicht dringende Hinweise (lange getrennt, läuft lange, Wartung) sind eingeklappt |
+| **Gesamtblick und Tendenz** | wie es der Umgebung über 7, 30 oder 90 Tage ging, bewertet und mit der Zeit davor verglichen |
+| **Die letzten 24 Stunden** | sechs Kennzahlen und drei Streifen auf einer Zeitachse: Anmeldungen je Stunde, durchschnittliche Anmeldezeit mit Grenze, Abstürze und Fehler |
+| **Wie geht es den Bereitstellungsgruppen?** | eine Tabelle, die schlechteste zuerst: Status mit Grund, Anmeldezeit als Balken (Durchschnitt, 90-%-Marke, Grenze), Verlauf über 7 Tage, Maschinen, Abstürze, Fehler |
+| **Wie geht es den Maschinen?** | Kacheln je Gruppe mit Suche; die ganze Tabelle und die Last über den Tag sind eingeklappt |
+| **Welche Anwendungen stürzen ab? / Warum scheitern Verbindungen?** | Anzahl mit Details, für 1 bis 24 Stunden |
+| **Weitere Auswertungen** | eingeklappt: getrennte und parallele Sitzungen, wann sich Benutzer anmelden, Auslastung, Startzeiten, Kosten, Änderungen |
+
+Beantwortet der Monitor eine Frage nicht, nennt eine Zeile oben, was fehlt. Eine leere Liste heißt dann nicht, dass nichts passiert ist. **Aktualisieren** fragt den Monitor sofort neu (höchstens alle zehn Sekunden), statt die eine Minute lang gehaltenen Daten zu nehmen; daneben steht, wie alt die Ansicht ist.
+
+**Was ist heute anders als sonst?** vergleicht heute mit den früheren Tagen der letzten Woche: immer bis zur gleichen Uhrzeit, Werktage nur mit Werktagen (am Wochenende mit dem Wochenende) und mit Medianen, damit eine einzelne sehr lange Anmeldung nicht entscheidet. Gemeldet werden
+
+- Anmeldungen, die typisch mindestens 25 % und 5 Sekunden länger dauern (ab 5 Anmeldungen heute) oder mindestens 20 % und 5 Sekunden schneller sind. Ist nur eine Bereitstellungsgruppe langsamer, wird sie genannt; liegt es an einer einzelnen Maschine, dann diese,
+- mindestens 30 % und 5 Anmeldungen mehr oder weniger als sonst,
+- mindestens doppelt so viele und 3 mehr Abstürze oder Verbindungsfehler, mit der Anwendung oder dem Grund hinter den meisten.
+
+Nötig sind mindestens zwei vergleichbare Tage, am Wochenende und in den ersten Tagen fehlt der Vergleich deshalb oft; die Zeile darunter sagt, was verglichen wurde. Der Vergleich wird alle zehn Minuten erneuert. Abstürze werden verglichen, sobald SSS sie an zwei vergleichbaren Tagen selbst gezählt hat, denn der Monitor löscht sie standardmäßig nach einem Tag. „Heute“ beginnt um Mitternacht in der Zeitzone des SSS-Servers. Eine Abweichung ist ein Hinweis, kein Beweis für eine Ursache.
+
+### Gesamtblick und Tendenz
+
+Vergleicht die letzten 7, 30 oder 90 ganzen Tage mit ebenso vielen Tagen davor. Ein Satz fasst es zusammen, die Tabelle zeigt je Bereich Zustand, beide Werte, Veränderung und Verlauf je Tag, darunter stehen die Maschinen und Bereitstellungsgruppen mit der größten Veränderung.
+
+| Bereich | Wert | Gilt als Veränderung ab | Braucht Aufmerksamkeit |
+|---|---|---|---|
+| Anmeldezeit | typisch (Mediane der Tage, volle Tage zählen mehr) | 10 % und 3 Sekunden | ab `Quality:LogonWarnSeconds` |
+| Anwendungsabstürze, Verbindungsfehler | je 100 Anmeldungen, damit ruhige Tage nicht besser aussehen | 25 % und 5 Ereignissen | wenn es schlechter wurde |
+| Maschinen verfügbar | Anteil der Zeit ohne Eintrag im Fehlerprotokoll | 0,5 Punkten | unter 95 % |
+| CPU-Last, Arbeitsspeicher | Durchschnitt an Werktagen | 5 Punkten | ab 65 % CPU, 85 % Speicher |
+| Anmeldungen | je Werktag | 20 % und 5 Anmeldungen | nie: mehr oder weniger ist weder gut noch schlecht |
+
+Ein Bereich, der schlechter geworden ist, braucht immer Aufmerksamkeit, auch wenn sein Wert noch in Ordnung ist. Eine Gesamtnote gibt es bewusst nicht: „82 von 100“ sagt nicht, was zu tun ist.
+
+**Woher die Tage kommen.** Der Monitor löscht seine Daten nach einer Weile (Sitzungen oft nach 90 Tagen, Anwendungsabstürze nach einem). SSS hält deshalb wenige Zahlen je Tag im Ordner `trend` seines Datenordners fest. Zwei Minuten nach dem Start liest es nach, was der Monitor noch hat, Tag für Tag mit Pause, bis zu 89 Tage. Abstürze lassen sich nicht nachlesen: SSS zählt sie ab jetzt stündlich, die Zeile erscheint also erst nach einigen Tagen, und ein Tag, an dem SSS länger nicht lief, hat keinen Wert. `Get-MonitorConfiguration` auf einem Delivery Controller zeigt, wie lange eure Umgebung was behält.
+
+**Benutzer mit Problemen an mehreren Tagen** nennt bis zu zehn Personen, die an mindestens zwei Tagen des Zeitraums eine langsame Anmeldung, einen Verbindungsfehler oder einen Absturz hatten; der Name öffnet den Benutzer.
+
+**Was gespeichert wird.** Tageswerte für die Umgebung, ihre Bereitstellungsgruppen und Maschinen und je Benutzer Anmeldungen, Anmeldezeit, Fehler und Abstürze. Benutzer werden nach 90 Tagen gelöscht, der Rest nach `Sss:Trend:RetentionDays`. [`Sss:Privacy`](CONFIGURATION.de.md#datenschutz-sssprivacy) schaltet die Benutzer ab, verkürzt die Frist oder lässt Maschinen weg, die nur ein oder zwei Personen nutzen; `Sss:Trend:Enabled` schaltet alles ab (den Ordner `trend` dann selbst löschen). PCs, die nachts aus sind, können die Verfügbarkeit senken: Dort zählt die Veränderung mehr als der Wert.
+
+**Was braucht jetzt Aufmerksamkeit?** listet, das Schwerste zuerst (jeweils mit Symbol und Text, nicht nur mit Farbe):
 
 | Befund | Wann | Knopf |
 |---|---|---|
@@ -27,11 +70,11 @@ Der Reiter **Insights** beantwortet „Was ist gerade auffällig?“, ohne eine 
 
 Die Tabelle zeigt außerdem den **Durchschnitt jedes der letzten 7 Tage** als kleine Kurve, damit eine schleichende Verschlechterung auffällt und nicht nur der Durchschnitt. Eine Gruppe mit weniger als 5 Sitzungen erscheint grau und wird nicht bewertet.
 
-**Getrennte Sitzungen** listet jede getrennte Sitzung mit Benutzer, Anwendung, Maschine, Bereitstellungsgruppe und seit wann (nach der Zustandsänderung des Brokers), die längste zuerst. Sitzungen, die seit 4 Stunden oder länger getrennt sind, stehen zusätzlich unter *Jetzt auffällig*.
+**Getrennte Sitzungen** listet jede getrennte Sitzung mit Benutzer, Anwendung, Maschine, Bereitstellungsgruppe und seit wann (nach der Zustandsänderung des Brokers), die längste zuerst. Sitzungen, die seit 4 Stunden oder länger getrennt sind, stehen zusätzlich unter *Was braucht jetzt Aufmerksamkeit?*.
 
 **Anwendungsabstürze** und **Verbindungsfehler** lassen sich auf die letzten **1, 3, 6, 12 und 24 Stunden** umschalten. Jede Zeile zählt eine Anwendung (oder einen Fehlergrund) mit Zahl der Benutzer, den Maschinen (und der Maschine mit den meisten), erstem und letztem Zeitpunkt. **Details** öffnet jeden einzelnen Eintrag: wann, welcher Benutzer (mit Knopf zu dessen Sitzungen), Maschine, Bereitstellungsgruppe, Client-Gerät und alles, was der Monitor sonst dazu liefert (bei einem Absturz Version, Programmpfad und Fehlerbeschreibung). Über den Einträgen benennt ein Hinweis das Muster: ein Benutzer auf einer Maschine, überwiegend eine Maschine (Maschine ansehen: Patches, Updates, Datenträger), ein Benutzer auf mehreren Maschinen (Benutzer ansehen: Profil, Einstellungen) oder breit gestreut (nach einer jüngsten Änderung suchen). Der Fehlergrund ist der Text, den der Monitor aufzeichnet (`ConnectionFailureText`; ohne Text der Code); liefert die Site diese Datensätze nicht, entfällt die Tabelle.
 
-**Maschinen** listet jeden VDA mit Zustand (Problem, ausgelastet, in Ordnung, Wartung, aus), Lastindex, Zahl der Sitzungen und Laufzeit.
+**Maschinen** listet jeden VDA mit Zustand (Problem, ausgelastet, in Ordnung, Wartung, aus), Lastindex, Zahl der Sitzungen und Laufzeit. Citrix führt auch Einträge von Maschinen, die es lange nicht mehr gibt: Wer zu keiner Bereitstellungsgruppe gehört, keine Sitzung hat und seit über 30 Tagen nicht registriert war, wird weggelassen und unter den Kacheln in einer Zeile genannt.
 
 ## Anmeldezeit gegen die Bereitstellungsgruppe
 
@@ -69,15 +112,14 @@ Hält der Monitor dieselben Zahlen in mehreren Körnungen (Minute, Stunde, Tag),
 ## Maschinen, Kacheln und Diagramme
 
 - **Maschinen**: Das Suchfeld filtert Kacheln und Tabelle zugleich beim Tippen; jedes Wort muss im Maschinennamen, in der Bereitstellungsgruppe oder im Zustand vorkommen („rds ausgelastet“). „nur Auffällige“ behält Maschinen, die ausgelastet sind oder ein Problem haben. Die Kacheln sind je Bereitstellungsgruppe gruppiert (Gruppen mit Problem öffnen sich von selbst) und lassen sich mit einem Knopf ausblenden; bei mehr als 40 Maschinen sind sie anfangs ausgeblendet, die Wahl merkt sich der Browser. Ein Klick auf eine Kachel oder auf „Sitzungen zeigen“ in der Tabelle öffnet die Helpdesk-Liste, gefiltert auf diese Maschine.
-- **Der Tag auf einen Blick** (oben im Reiter): fünf Kennzahlen und ein Diagramm der letzten 24 Stunden. Balken sind die Anmeldungen je Stunde (Skala links), die Linie die durchschnittliche Anmeldezeit (Skala rechts, gestrichelt = Warngrenze), darunter sind auf derselben Zeitachse Abstürze (Dreiecke) und Verbindungsfehler (Punkte) markiert. Tooltips nennen Zeit, Anzahl, Maschine und Benutzer. So siehst du sofort, ob Abstürze oder Fehler mit einer Anmeldespitze oder einer langsamen Stunde zusammenfallen.
-- **Diagramme im Stil von Director**: Die Kennzahlen zeigen eine Verlaufslinie der letzten 24 Stunden und die Veränderung gegenüber den 24 Stunden davor (rot, wenn schlechter). Der Gesundheitswert erscheint als Messer mit einem Balken je Bereitstellungsgruppe, die Sitzungen nach Status als Ring (aktiv und getrennt). Eine Heatmap zeigt die Anmeldungen der letzten 7 Tage als Wochentag gegen Stunde in deiner Ortszeit; die aktuelle Stunde ist umrandet. Die Anmeldezeit je Gruppe steht als Balken (Durchschnitt, 90. Perzentile, gestrichelte Grenze), die Auslastung zeigt Durchschnitt und Spitze (rot ab 90 %), die Startzeiten laufen vom Durchschnitt bis zur 90. Perzentile, die Kosten sind gestapelt (Compute, Speicher, Ersparnis; je Währung ein Diagramm). Jedes Diagramm hat einen Info-Dialog beim Überfahren, Antippen oder per Tastatur; die Tabellen mit den genauen Zahlen bleiben darunter. Auf schmalen Bildschirmen scrollen die Diagramme seitlich, damit die Schrift lesbar bleibt.
-- **Anmeldezeit je Bereitstellungsgruppe**: Linien über 7 Tage mit der Warngrenze, für Gruppen mit mindestens 5 Sitzungen.
+- **Die letzten 24 Stunden**: sechs Kennzahlen mit Verlauf und Veränderung gegenüber den 24 Stunden davor (rot ab 10 % schlechter), dazu drei Streifen auf einer Zeitachse: Anmeldungen je Stunde, durchschnittliche Anmeldezeit (orange über der gestrichelten Warngrenze) und darunter Abstürze (Dreiecke) und Verbindungsfehler (Punkte). So siehst du sofort, ob Abstürze oder Fehler mit einer Anmeldespitze oder einer langsamen Stunde zusammenfallen.
+- **Diagramme** haben eine Info-Box beim Überfahren, Antippen oder per Tastatur, die Tabellen mit den genauen Zahlen stehen daneben. Auf schmalen Bildschirmen scrollen sie seitlich, damit die Schrift lesbar bleibt.
 - **Benutzer eines Absturzes**: aus der Sitzung des Eintrags; ohne sie aus dem Startprotokoll des Programms (dasselbe Programm auf derselben Maschine, zur Absturzzeit laufend), zuletzt aus der einen Sitzung, die dann auf der Maschine lief. Teilten sich mehrere Benutzer die Maschine und nichts weist auf einen hin, bleibt der Benutzer leer.
 
 
 ## Bereitstellungsgruppen, Last-Streifen und Maschinenseite
 
-- **Bereitstellungsgruppen auf einen Blick**: eine Karte je Gruppe (die schlechtesten zuerst). Die Ampel ist der schlechteste von vier Werten: Anmeldezeit gegen die Grenzen, ausgelastete oder gestörte Maschinen, Abstürze und Verbindungsfehler der letzten 24 Stunden (gelb ab dem ersten, rot ab 5). Jede Zeile nennt ihren Grund; ein Klick filtert die Maschinenliste auf die Gruppe.
+- **Bereitstellungsgruppen**: Der Status ist der schlechteste von vier Werten: Anmeldezeit gegen die Grenzen, ausgelastete oder gestörte Maschinen, Abstürze und Verbindungsfehler der letzten 24 Stunden (Achtung ab dem ersten, Problem ab 5). Der Grund steht darunter; ein Klick auf die Gruppe filtert die Maschinenliste.
 - **Last der Maschinen über den Tag**: eine Zeile je Maschine und eine Zelle je Stunde der letzten 24 Stunden (die stündliche Auslastung des Monitors): je dunkler, desto mehr CPU (orange ab 65 %, rot ab 85 %). Ein rotes Kreuz markiert eine Stunde, in der die Maschine die Registrierung verlor. Gezeigt werden die 60 am stärksten belasteten Maschinen. Ein Klick auf den Namen öffnet die Maschinenseite.
-- **Maschinenseite**: Zustand und Gesundheitswert, Sitzungen, Lastindex, Laufzeit, Agent-Version und Betriebssystem, CPU und Speicher der letzten 7 Tage, der Last-Streifen, die **Verfügbarkeit der letzten 7 Tage** (ein Band: grün, solange registriert, rot, wo das Ausfallprotokoll des Monitors einen Verlust der Registrierung zeigt, dazu der registrierte Anteil; eine eigene Datenbank ist nicht nötig), Abstürze und Verbindungsfehler auf dieser Maschine in den letzten 24 Stunden, was sich geändert hat, und die darauf laufenden Sitzungen (jeweils mit *Benutzer öffnen*).
+- **Maschinenseite**: Zustand und Gesundheitswert, Sitzungen, Lastindex, Laufzeit, Agent-Version und Betriebssystem, CPU und Speicher der letzten 7 Tage, der Last-Streifen, die **Verfügbarkeit der letzten 7 Tage** (ein Band: grün, solange registriert, rot, wo das Ausfallprotokoll des Monitors einen Verlust der Registrierung zeigt oder seit wann eine jetzt fehlende Maschine nicht registriert ist, dazu der registrierte Anteil; eine eigene Datenbank ist nicht nötig), Abstürze und Verbindungsfehler auf dieser Maschine in den letzten 24 Stunden, was sich geändert hat, und die darauf laufenden Sitzungen (jeweils mit *Benutzer öffnen*).
 - **Hover**: Zeigt die Maus auf eine Stunde im Tagesdiagramm (oder tippst du darauf), erscheinen Anmeldungen, durchschnittliche Anmeldezeit und jeder Absturz und Fehler dieser Stunde mit Maschine und Benutzer.

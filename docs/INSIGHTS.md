@@ -8,7 +8,50 @@
 
 The **Insights** tab answers "what is conspicuous right now?" without opening a single session. It reads the Citrix Monitor and needs no extra setup. The result is cached for a minute.
 
-**Conspicuous now** lists, most severe first (each with a symbol and text, not only a colour):
+### Order of the tab
+
+| Part | Answers |
+|---|---|
+| **What is different today than usual?** | sentences instead of charts: logon time, number of logons, crashes and failures compared with the days before, and where the difference comes from |
+| **What needs attention now?** | problems with a button to the user or the sessions; notes that are not urgent (long disconnected, long running, maintenance) are folded |
+| **Overall view and trend** | how the site did over 7, 30 or 90 days, rated and compared with the time before |
+| **The last 24 hours** | six key figures and three strips on one time axis: logons per hour, average logon time with the limit, crashes and failures |
+| **How are the delivery groups doing?** | one table, the worst first: state with its reason, logon time as a bar (average, 90 % mark, limit), course of 7 days, machines, crashes, failures |
+| **How are the machines doing?** | tiles per group, with a search; the full table and the load over the day are folded |
+| **Which applications crash? / Why do connections fail?** | counts with details, for 1 to 24 hours |
+| **Further evaluations** | folded: disconnected and parallel sessions, when users log on, machine load, application start times, costs, changes |
+
+When the Monitor does not answer a question, a line at the top names what is missing. An empty list then does not mean that nothing happened. **Refresh** asks the Monitor again at once (at most every ten seconds) instead of using the data kept for a minute; next to it you see how old the view is.
+
+**What is different today than usual?** compares today with the earlier days of the last week: always up to the same time of day, working days with working days only (on weekends with the weekend), using medians so that one very long logon does not decide. It reports
+
+- logons that typically take at least 25 % and 5 seconds longer (from 5 logons today), or are at least 20 % and 5 seconds faster. If only one delivery group is slower, that one is named; if it is due to a single machine, the machine is,
+- at least 30 % and 5 logons more or fewer than usual,
+- at least twice as many and 3 more crashes or connection failures, with the application or reason behind most of them.
+
+At least two comparable days are needed, so on weekends and in the first days there is often no comparison; the line below says what was compared. The comparison is renewed every ten minutes. Crashes are compared once SSS has counted them for two comparable days, because the Monitor deletes them after a day by default. "Today" begins at midnight in the time zone of the SSS server. A difference is a pointer, not a proof of a cause.
+
+### Overall view and trend
+
+Compares the last 7, 30 or 90 complete days with the same number of days before. A sentence sums it up, the table shows each area with its state, both values, the change and the course per day, and below it are the machines and delivery groups that changed most.
+
+| Area | Value | Counts as a change from | Needs attention |
+|---|---|---|---|
+| Logon time | typical (medians of the days, busy days count more) | 10 % and 3 seconds | from `Quality:LogonWarnSeconds` |
+| Application crashes, connection failures | per 100 logons, so quiet days do not look better | 25 % and 5 events | when it got worse |
+| Machines available | share of the time without an entry in the failure log | 0.5 points | below 95 % |
+| CPU load, memory | average on working days | 5 points | from 65 % CPU, 85 % memory |
+| Logons | per working day | 20 % and 5 logons | never: more or fewer is neither good nor bad |
+
+An area that got worse always needs attention, even when its value is still fine. There is no overall score: a number like "82 of 100" does not say what to do.
+
+**Where the days come from.** The Monitor deletes its data after a while (sessions often after 90 days, application crashes after one). SSS therefore keeps a few figures per day in the folder `trend` of its data folder. Two minutes after the start it reads back what the Monitor still has, one day at a time with a pause, up to 89 days. Crashes cannot be read back: SSS counts them every hour from now on, so that row appears after a few days, and a day on which SSS was not running for longer has no value. `Get-MonitorConfiguration` on a Delivery Controller shows how long your site keeps what.
+
+**Users with problems on several days** lists up to ten people who had a slow logon, a failed connection or a crash on at least two days of the period; the name opens the user.
+
+**What is stored.** Figures per day for the site, its delivery groups and machines, and for each user the logons, the logon time, failures and crashes. Users are deleted after 90 days, the rest after `Sss:Trend:RetentionDays`. [`Sss:Privacy`](CONFIGURATION.md#data-protection-sssprivacy) switches the users off, shortens the time or leaves out machines only one or two people use; `Sss:Trend:Enabled` switches everything off (then delete the folder `trend` yourself). PCs that are switched off at night can lower the availability: watch the change rather than the value there.
+
+**What needs attention now?** lists, most severe first (each with a symbol and text, not only a colour):
 
 | Finding | When | Button |
 |---|---|---|
@@ -27,11 +70,11 @@ The **Insights** tab answers "what is conspicuous right now?" without opening a 
 
 The table also shows the **average of each of the last 7 days** as a small curve, so a slow deterioration is visible and not only the average. A group with fewer than 5 sessions is shown in grey and is not rated.
 
-**Disconnected sessions** lists every disconnected session with user, application, machine, delivery group and since when (from the Broker's state change time), the longest first. Sessions disconnected for 4 hours or more are also named under *Conspicuous now*.
+**Disconnected sessions** lists every disconnected session with user, application, machine, delivery group and since when (from the Broker's state change time), the longest first. Sessions disconnected for 4 hours or more are also named under *What needs attention now?*.
 
 **Application crashes** and **connection failures** can be switched between the last **1, 3, 6, 12 and 24 hours**. Each row counts one application (or failure reason) with the number of users, the machines (and the machine with most), the first and last time. **Details** opens every single record: when, which user (a button to open the user's sessions), machine, delivery group, client device and everything else the Monitor delivers about it (for a crash the version, program path and error description). Above the records a hint names the pattern: one user on one machine, mostly one machine (look at the machine: patches, updates, disk), one user on several machines (look at the user: profile, settings) or widespread (look for a recent change). The failure reason is the text the Monitor records (`ConnectionFailureText`; the code if there is none); a site that does not deliver these records leaves the table out.
 
-**Machines** lists every VDA with a state (problem, busy, OK, maintenance, off), its load index, the number of sessions and how long it has been running.
+**Machines** lists every VDA with a state (problem, busy, OK, maintenance, off), its load index, the number of sessions and how long it has been running. Citrix keeps records of machines that are long gone: those in no delivery group, without a session and not registered for more than 30 days are left out and named in one line below the tiles.
 
 ## Logon time against the delivery group
 
@@ -69,15 +112,14 @@ Where the Monitor keeps the same figures in several granularities (minute, hour,
 ## Machines, tiles and charts
 
 - **Machines**: the search field filters tiles and table together while you type; every word must be part of the machine name, the delivery group or the state ("rds busy"). "only conspicuous" keeps machines that are busy or have a problem. The tiles are grouped per delivery group (groups with a problem open on their own) and can be hidden with one button; on a site with more than 40 machines they start hidden, and the choice is remembered in the browser. A click on a tile or on "Show sessions" in the table opens the helpdesk list filtered to that machine.
-- **The day at a glance** (top of the tab): five key figures and one chart of the last 24 hours. Bars are the logons per hour (scale left), the line is the average logon time (scale right, dashed = warning limit), and below the same time axis crashes (triangles) and connection failures (dots) are marked. Tooltips name time, count, machine and user. Use it to see at once whether crashes or failures coincide with a logon peak or a slow hour.
-- **Charts in the style of Director**: the key figures carry a trend line of the last 24 hours and the change against the 24 hours before (red when worse). The health score is shown as a gauge with one bar per delivery group, sessions by state as a ring (active and disconnected). A heat map shows the logons of the last 7 days as weekday against hour in your local time; the current hour is outlined. Logon time per group is drawn as bars (average, 90th percentile, dashed limit); utilisation shows average and peak (red from 90 %); start times run from average to the 90th percentile; costs are stacked (compute, storage, saving; one chart per currency). Every chart has an info box on hover, tap or keyboard, and the tables with the exact numbers stay below. On narrow screens the charts scroll sideways to keep the text readable.
-- **Logon time per delivery group**: lines over 7 days with the warning limit, for groups with at least 5 sessions.
+- **The last 24 hours**: six key figures with their course and the change against the 24 hours before (red from 10 % worse), and three strips on one time axis: logons per hour, average logon time (orange above the dashed warning limit), and below them crashes (triangles) and connection failures (dots). You see at once whether crashes or failures coincide with a logon peak or a slow hour.
+- **Charts** have an info box on hover, tap or keyboard, and the tables with the exact numbers are next to them. On narrow screens they scroll sideways to keep the text readable.
 - **User of a crash**: taken from the session of the record; without one, from the launch record of the program (same program on the same machine, running at the time), as a last resort from the one session that ran on that machine then. If several users shared the machine and nothing identifies one, the user stays empty.
 
 
 ## Delivery groups, load strips and the machine page
 
-- **Delivery groups at a glance**: one card per group (sorted worst first). The light is the worst of four lines: average logon time against the limits, machines that are busy or have a problem, crashes and connection failures of the last 24 hours (a light from the first, red from 5). Each line names its reason; a click filters the machine list to the group.
+- **Delivery groups**: the state is the worst of four values: average logon time against the limits, machines that are busy or have a problem, crashes and connection failures of the last 24 hours (attention from the first, problem from 5). The reason is written below it; a click on the group filters the machine list.
 - **Load of the machines over the day**: one row per machine and one cell per hour of the last 24 hours (the hourly utilisation of the Monitor): the darker, the more CPU (orange from 65 %, red from 85 %). A red cross marks an hour in which the machine lost its registration. Sixty busiest machines are shown. A click on a name opens the machine page.
-- **Machine page**: state and health score, sessions, load index, running time, agent version and operating system, CPU and memory of the last 7 days, the load strip, the **availability of the last 7 days** (a band: green while registered, red where the failure log of the Monitor shows it had lost the registration, with the share registered; no database of our own is needed), crashes and connection failures on this machine in the last 24 hours, what changed, and the sessions running on it (each with *Open user*).
+- **Machine page**: state and health score, sessions, load index, running time, agent version and operating system, CPU and memory of the last 7 days, the load strip, the **availability of the last 7 days** (a band: green while registered, red where the failure log of the Monitor shows it had lost the registration or since when a machine that is away now has not been registered, with the share registered; no database of our own is needed), crashes and connection failures on this machine in the last 24 hours, what changed, and the sessions running on it (each with *Open user*).
 - **Hover**: pointing at an hour of the day chart (or tapping it) shows that hour with its logons, average logon time and every crash and failure with machine and user.

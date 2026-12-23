@@ -5,12 +5,6 @@ using Sss.Web.Providers;
 
 namespace Sss.Web.Services;
 
-/// <summary>One thing the helpdesk should look at. Severity is "crit", "warn" or "info"; the user (when there is one) lets the interface open the user's sessions.</summary>
-/// <summary>One live session on the world map: who, from which device, where Citrix locates the client and where the session runs.</summary>
-public sealed record MapPoint(string User, string? Sid, string? Device, string Country, string City, string? Machine, string? Group, string? Platform, bool Desktop);
-/// <summary>The live sessions for the map. NoUserId = sessions for which the Monitor names no user; Unresolved = sessions whose user id the user table did not return.</summary>
-public sealed record MapView(DateTimeOffset At, IReadOnlyList<MapPoint> Points, bool Demo, int NoUserId = 0, int Unresolved = 0);
-
 /// <summary>Average and peak load of a machine over the last 7 days, and how it rates against the load limits.</summary>
 public sealed record UsageRow(string Machine, string Group, double Cpu, double PeakCpu, double Memory, double PeakMemory, string Health);
 /// <summary>How long an application takes to start: average and 90th percentile, and the machine where it starts slowest (when it differs).</summary>
@@ -19,7 +13,7 @@ public sealed record AppStartRow(string Name, int Launches, int AvgMs, int P90Ms
 public sealed record CostRow(string Group, string Currency, double Compute, double Storage, double Savings);
 /// <summary>One thing that changed: a machine registered or lost its registration, was switched on, or an administrative action (audit).</summary>
 public sealed record TimelineEvent(DateTimeOffset At, string Kind, string Subject, string? Detail = null, string? Actor = null);
-public sealed record MoreView(DateTimeOffset At, IReadOnlyList<UsageRow> Usage, IReadOnlyList<AppStartRow> AppStarts, IReadOnlyList<CostRow> Costs, IReadOnlyList<TimelineEvent> Timeline, bool Demo, int AppLaunchesRead = 0, int UsageSamples = 0, IReadOnlyList<HourCount>? Hourly = null, IReadOnlyList<LoadStrip>? Strips = null, HeatView? Heat = null, IReadOnlyList<OverlapUserRow>? Overlaps = null);
+public sealed record MoreView(DateTimeOffset At, IReadOnlyList<UsageRow> Usage, IReadOnlyList<AppStartRow> AppStarts, IReadOnlyList<CostRow> Costs, IReadOnlyList<TimelineEvent> Timeline, bool Demo, int AppLaunchesRead = 0, int UsageSamples = 0, IReadOnlyList<HourCount>? Hourly = null, IReadOnlyList<LoadStrip>? Strips = null, HeatView? Heat = null, IReadOnlyList<OverlapUserRow>? Overlaps = null, IReadOnlyCollection<string>? Failing = null, TodayView? Today = null);
 /// <summary>A user with parallel sessions in the last days (Sss:Overlap): how many overlaps, the longest, whether one is running now, and the delivery group of the latest.</summary>
 public sealed record OverlapUserRow(string Name, string? Sid, string Group, int Count, int LongestSeconds, bool Ongoing, bool SameGroup, DateTimeOffset Last);
 /// <summary>The load of a machine hour by hour over the last 24 hours (average CPU in percent; null = no sample).</summary>
@@ -33,6 +27,7 @@ public sealed record HeatView(DateTimeOffset Start, IReadOnlyList<int> Logons, I
 /// <summary>Logons that started in one hour, and their average logon time.</summary>
 public sealed record HourCount(DateTimeOffset At, int Logons, int? AvgSeconds);
 
+/// <summary>One thing the helpdesk should look at. Severity is "crit", "warn" or "info"; the user (when there is one) lets the interface open the user's sessions.</summary>
 public sealed record InsightFinding(string Severity, string Kind, string Subject, string Detail, string? UserName = null, string? UserSid = null,
     string? Machine = null, string? Group = null, int? Value = null);
 
@@ -49,7 +44,7 @@ public sealed record RecordSummary(string Name, int Count, int Users, int Machin
 /// <summary>One crash or failure with the user, machine and delivery group it happened to and everything else the Monitor knows about it.</summary>
 public sealed record RecordRow(DateTimeOffset? At, string Name, string? User, string? UserSid, string? Machine, string? Group, string? Client, IReadOnlyList<DetailItem> Items);
 
-public sealed record RecordsView(DateTimeOffset At, int Hours, string Kind, IReadOnlyList<RecordSummary> Summary, IReadOnlyList<RecordRow> Rows, bool Demo, int Machines = 0);
+public sealed record RecordsView(DateTimeOffset At, int Hours, string Kind, IReadOnlyList<RecordSummary> Summary, IReadOnlyList<RecordRow> Rows, bool Demo, int Machines = 0, bool Failed = false);
 
 /// <summary>A disconnected session: who, what, where and since when.</summary>
 public sealed record DisconnectedRow(string User, string UserSid, string Application, string Machine, string Group, DateTimeOffset? Since, int Hours);
@@ -57,7 +52,8 @@ public sealed record DisconnectedRow(string User, string UserSid, string Applica
 public sealed record MachineHealthRow(string Name, string Group, int? Registration, int? Power, bool Maintenance, int? Sessions, int? LoadIndex, string Health, int? UptimeDays = null, int? Score = null);
 
 public sealed record InsightsView(DateTimeOffset At, int LiveSessions, IReadOnlyList<InsightFinding> Findings, IReadOnlyList<GroupLogon> Groups,
-    IReadOnlyList<MachineHealthRow> Machines, bool Demo, IReadOnlyList<DisconnectedRow>? Disconnected = null, int ActiveSessions = 0, int DisconnectedSessions = 0);
+    IReadOnlyList<MachineHealthRow> Machines, bool Demo, IReadOnlyList<DisconnectedRow>? Disconnected = null, int ActiveSessions = 0, int DisconnectedSessions = 0, IReadOnlyCollection<string>? Failing = null,
+    IReadOnlyList<string>? Leftovers = null);
 
 /// <summary>How one user's last days looked: number of sessions, logon time (against the delivery group), failures and automatic reconnects.
 /// Verdict is "ok", "attention" or "poor".</summary>
@@ -65,7 +61,7 @@ public sealed record UserSummary(int Days, int Sessions, int? AvgLogonSeconds, i
 
 /// <summary>The helpdesk's "what is conspicuous right now": slow connections and logons, machines that are not registered or busy, the logon time of each
 /// delivery group, and a short history of one user. Everything comes from the Citrix Monitor; the farm-wide result is cached for a minute.</summary>
-public sealed class InsightsService(SssOptions options, IMonitorClient? monitor, IHelpdeskProvider? helpdesk, TimeProvider clock, bool demo = false)
+public sealed class InsightsService(SssOptions options, IMonitorClient? monitor, IHelpdeskProvider? helpdesk, TimeProvider clock, bool demo = false, TrendService? trend = null)
 {
     private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(60), GroupCacheFor = TimeSpan.FromMinutes(10);
     private const int MaxPerKind = 8;
@@ -79,84 +75,20 @@ public sealed class InsightsService(SssOptions options, IMonitorClient? monitor,
 
     private QualityThresholds Q => options.Quality;
 
-    public async Task<InsightsView> GetAsync(CancellationToken ct)
+    /// <summary>A refresh by hand (<paramref name="fresh"/>) does not wait for the minute of the cache, but never asks again for something younger than 10 seconds.</summary>
+    public async Task<InsightsView> GetAsync(CancellationToken ct, bool fresh = false)
     {
-        if (_cache is { } c && clock.GetUtcNow() - c.At < CacheFor) return c.View;
+        var keep = fresh ? LocationService.MinimumAge : CacheFor;
+        if (_cache is { } c && clock.GetUtcNow() - c.At < keep) return c.View;
         await _gate.WaitAsync(ct);
         try
         {
-            if (_cache is { } c2 && clock.GetUtcNow() - c2.At < CacheFor) return c2.View;
+            if (_cache is { } c2 && clock.GetUtcNow() - c2.At < keep) return c2.View;
             var view = demo ? Demo() : monitor is null ? new InsightsView(clock.GetUtcNow(), 0, [], [], [], false, []) : await BuildAsync(monitor, ct);
             _cache = (clock.GetUtcNow(), view);
             return view;
         }
         finally { _gate.Release(); }
-    }
-
-    private (DateTimeOffset At, MapView View)? _map;
-
-    /// <summary>All live sessions of the site with the location Citrix reports for the client, for the world map (cached for a minute). The coordinates are
-    /// looked up in the browser from a bundled place list, so no address leaves the server.</summary>
-    public async Task<MapView> MapAsync(CancellationToken ct)
-    {
-        if (_map is { } c && clock.GetUtcNow() - c.At < CacheFor) return c.View;
-        await _gate.WaitAsync(ct);
-        try
-        {
-            if (_map is { } c2 && clock.GetUtcNow() - c2.At < CacheFor) return c2.View;
-            var now = clock.GetUtcNow();
-            MapView view;
-            if (demo) view = new MapView(now, DemoMapPoints(), true);
-            else if (monitor is null) view = new MapView(now, [], false);
-            else
-            {
-                var live = await monitor.GetFarmLiveAsync(ct);
-                var users = await monitor.GetUsersByIdAsync(live.Select(x => x.UserId).OfType<long>().Distinct(), ct);
-                // the Broker names the user of every session it knows (also when the Monitor's user table does not): matched by the session key
-                Dictionary<string, (string Name, string Sid)> byKey = new(StringComparer.OrdinalIgnoreCase);
-                if (helpdesk is not null)
-                {
-                    try
-                    {
-                        foreach (var h in (await helpdesk.ListLiveAsync(null, 3000, ct)).Sessions)
-                            if (h.Session.SessionKey is { Length: > 0 } key && !string.IsNullOrWhiteSpace(h.UserName)) byKey[key] = (h.UserName, h.UserSid);
-                    }
-                    catch (ProviderUnavailableException) { /* the Broker is optional here */ }
-                }
-                var points = MapPoints(live, users, byKey);
-                view = new MapView(now, points, false, live.Count(x => x.UserId is null), live.Count(x => x.UserId is { } id && !users.ContainsKey(id)));
-            }
-            _map = (now, view);
-            return view;
-        }
-        finally { _gate.Release(); }
-    }
-
-    /// <summary>One point per live session (at most 3000), the sessions of one user next to each other.</summary>
-    public static IReadOnlyList<MapPoint> MapPoints(IReadOnlyList<MonitorSession> live, IReadOnlyDictionary<long, MonitorUser> users, IReadOnlyDictionary<string, (string Name, string Sid)>? byKey = null) => live
-        .Select(s => (S: s, U: s.UserId is { } id && users.TryGetValue(id, out var u) ? (Name: u.Name, Sid: (string?)u.Sid) : byKey is not null && byKey.TryGetValue(s.SessionKey, out var b) ? (Name: b.Name, Sid: (string?)b.Sid) : (Name: "", Sid: (string?)null)))
-        .Select(x => new MapPoint(x.U.Name, x.U.Sid,
-            x.S.ClientName, (x.S.ClientCountry ?? "").Trim(), (x.S.ClientCity ?? "").Trim(), x.S.Machine, x.S.DesktopGroup, x.S.ClientPlatform, x.S.IsDesktop))
-        .OrderBy(p => p.User, StringComparer.OrdinalIgnoreCase).Take(3000).ToList();
-
-    private static IReadOnlyList<MapPoint> DemoMapPoints()
-    {
-        (string Country, string City, int Count)[] spots =
-        [
-            ("Germany", "Berlin", 9), ("Germany", "Munich", 6), ("Germany", "Hamburg", 4), ("Germany", "Frankfurt", 5), ("United Kingdom", "London", 5), ("France", "Paris", 3),
-            ("Poland", "Warsaw", 3), ("Spain", "Madrid", 2), ("United States", "New York", 4), ("United States", "Chicago", 2), ("United States", "San Francisco", 2),
-            ("Brazil", "Sao Paulo", 2), ("India", "Mumbai", 3), ("India", "Bangalore", 2), ("China", "Shanghai", 2), ("Japan", "Tokyo", 2), ("Singapore", "Singapore", 2),
-            ("Australia", "Sydney", 2), ("South Africa", "Johannesburg", 1), ("United Arab Emirates", "Dubai", 1), ("Canada", "Toronto", 1), ("Mexico", "", 1),
-            ("Switzerland", "Zurich", 4), ("Switzerland", "Basel", 2), ("Netherlands", "Amsterdam", 4), ("United Kingdom", "Manchester", 2), ("France", "Lyon", 2), ("Austria", "Vienna", 2),
-        ];
-        string[] first = ["Alex", "Sam", "Robin", "Kim", "Jo", "Max", "Lee", "Chris", "Pat", "Mika", "Dana", "Eli"], last = ["Example", "Sample", "Demo", "Test", "Muster", "Probe"];
-        var list = new List<MapPoint>();
-        var n = 0;
-        foreach (var (country, city, count) in spots)
-            for (var i = 0; i < count; i++, n++)
-                list.Add(new MapPoint($"{first[n % first.Length]} {last[n / first.Length % last.Length]}", $"S-1-5-21-0-0-0-{1000 + n}", $"DEMO-PC-{n:000}", country, city,
-                    $"vdi-{1 + n % 4:00}.demo.local", n % 3 == 0 ? "DG-Apps" : "DG-Desktops", n % 9 == 0 ? "Mac" : "Windows", n % 3 != 0));
-        return list.OrderBy(p => p.User, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private (DateTimeOffset At, MoreView View)? _more;
@@ -181,8 +113,13 @@ public sealed class InsightsService(SssOptions options, IMonitorClient? monitor,
                 var usage = await monitor.GetUsageAsync(now.AddDays(-7), ct);
                 var launches = await monitor.GetAppLaunchesAsync(now.AddDays(-7), ct);
                 var recent = await RecentAsync(monitor, ct);
+                IReadOnlyList<FaultRecord>? faults = await monitor.GetFaultsAsync(now.AddDays(-7), ct);
+                if (monitor.Failing.Contains("faults")) faults = null;
+                IReadOnlyList<FaultRecord>? failures = await monitor.GetFailuresAsync(now.AddDays(-7), ct);
+                if (monitor.Failing.Contains("failures")) failures = null;
+                var today = TodayComparison.Compare(recent, faults, failures, byId.ToDictionary(x => x.Key, x => x.Value.Name, StringComparer.OrdinalIgnoreCase), now, clock.LocalTimeZone, trend?.FaultHours());
                 view = new MoreView(now, Usage(usage, byId), AppStarts(launches, byId), Costs(await monitor.GetCostsAsync(now.AddDays(-30), ct), byId), MachineEvents(machines, now), false, launches.Count, usage.Count, Hourly(recent, now),
-                    Strips(await monitor.GetHourlyUsageAsync(now.AddHours(-24), ct), byId, now), Heat(recent, now), await OverlapRowsAsync(monitor, recent, now, ct));
+                    Strips(await monitor.GetHourlyUsageAsync(now.AddHours(-24), ct), byId, now), Heat(recent, now), await OverlapRowsAsync(monitor, recent, now, ct), monitor.Failing, today);
             }
             _more = (now, view);
             return view;
@@ -317,7 +254,8 @@ public sealed class InsightsService(SssOptions options, IMonitorClient? monitor,
          new(now.AddHours(-3.2), "poweredOn", "vdi-02.demo.local", "DG-Desktops"), new(now.AddDays(-1), "registered", "rds-01.demo.local", "DG-Apps")], true, 0, 0,
         Enumerable.Range(0, 24).Select(i => new HourCount(now.AddHours(i - 23), new[] { 1, 0, 0, 0, 1, 2, 4, 9, 22, 31, 18, 12, 14, 19, 11, 8, 6, 4, 3, 2, 1, 1, 1, 0 }[(i + now.Hour + 1) % 24], 25 + (i * 7 % 30))).ToList(),
         [DemoStrip("rds-01.demo.local", "DG-Apps", 70, 3), DemoStrip("rds-02.demo.local", "DG-Apps", 45, 5), DemoStrip("vdi-01.demo.local", "DG-Desktops", 30, 2), DemoStrip("vdi-02.demo.local", "DG-Desktops", 25, 7)],
-        DemoHeat(now), DemoOverlaps(now));
+        DemoHeat(now), DemoOverlaps(now), null,
+        new TodayView([new("logonTime", "warn", 44, 33, "rds-01.demo.local"), new("faults", "warn", 5, 1, null, null, "outlook.exe")], 4, 170, ["logonTime", "logons", "faults", "failures"]));
 
     private static IReadOnlyList<OverlapUserRow> DemoOverlaps(DateTimeOffset now) =>
     [new("Alex Demo", null, "DG-Desktops", 3, 5100, true, true, now.AddMinutes(-20)), new("Sam Muster", null, "DG-Desktops", 2, 2400, false, true, now.AddDays(-2)), new("Kim Beispiel", null, "DG-Apps", 1, 360, false, false, now.AddDays(-4))];
@@ -365,7 +303,7 @@ public sealed class InsightsService(SssOptions options, IMonitorClient? monitor,
         Enumerable.Range(0, 24).Select(i => name.StartsWith("rds-02") && i is > 18 and < 22 ? (double?)null : Math.Round(Math.Max(2, peak * Math.Exp(-Math.Pow((i - 10 - shift % 3) / 4.5, 2))), 1)).ToList());
 
     public static readonly int[] Periods = [1, 3, 6, 12, 24];
-    private readonly Dictionary<(string, int), (DateTimeOffset At, RecordsView View)> _records = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string, int), (DateTimeOffset At, RecordsView View)> _records = new();
 
     /// <summary>Application crashes ("faults") or connection failures of the last 1 to 24 hours, counted by application or reason, with the single records
     /// (who, when, where) for the detail view.</summary>
@@ -393,6 +331,16 @@ public sealed class InsightsService(SssOptions options, IMonitorClient? monitor,
         // the session of a record: first from the sessions of the last days and the live ones (one cheap request each, cached), only then one by one
         var sessions = new Dictionary<string, MonitorSession>(StringComparer.OrdinalIgnoreCase);
         foreach (var x in await RecentAsync(m, ct)) sessions[x.SessionKey] = x;
+        var (users, fallback) = await UsersOfAsync(m, records, sessions, kind == "faults", now.AddHours(-hours).AddDays(-7), ct);
+        var rows = Rows(records, sessions, users, machines, fallback);
+        return new RecordsView(now, hours, kind, Summarize(rows), rows.Take(300).ToList(), false, machines.Count, m.Failing.Contains(kind));
+    }
+
+    /// <summary>The users of crash and failure records. Sessions that are still missing are added to <paramref name="sessions"/>. The function names the user of a crash that has no
+    /// session: who ran that program on that machine at that time.</summary>
+    public static async Task<(IReadOnlyDictionary<long, MonitorUser> Users, Func<FaultRecord, MonitorUser?>? Fallback)> UsersOfAsync(IMonitorClient m, IReadOnlyList<FaultRecord> records,
+        Dictionary<string, MonitorSession> sessions, bool faults, DateTimeOffset launchesSince, CancellationToken ct)
+    {
         var wanted = records.Select(r => r.SessionKey).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (wanted.Any(k => !sessions.ContainsKey(k)))
             foreach (var x in await m.GetFarmLiveAsync(ct)) sessions[x.SessionKey] = x;
@@ -400,10 +348,10 @@ public sealed class InsightsService(SssOptions options, IMonitorClient? monitor,
         var users = await m.GetUsersByIdAsync(records.Select(r => r.UserId ?? SessionOf(r, sessions)?.UserId).OfType<long>(), ct);
         // crashes still without a user: who ran that program on that machine at that time (the launch records of the Monitor name the user)
         Func<FaultRecord, MonitorUser?>? fallback = null;
-        var open = kind == "faults" ? records.Where(r => (r.UserId ?? SessionOf(r, sessions)?.UserId) is null).ToList() : [];
+        var open = faults ? records.Where(r => (r.UserId ?? SessionOf(r, sessions)?.UserId) is null).ToList() : [];
         if (open.Count > 0)
         {
-            var launches = await m.GetLaunchUsersAsync(open.Select(r => r.Name), now.AddHours(-hours).AddDays(-7), ct);
+            var launches = await m.GetLaunchUsersAsync(open.Select(r => r.Name), launchesSince, ct);
             var found = new Dictionary<string, MonitorUser>(StringComparer.OrdinalIgnoreCase);
             foreach (var name in launches.Select(l => l.User).Distinct(StringComparer.OrdinalIgnoreCase).Take(20))
             {
@@ -411,8 +359,7 @@ public sealed class InsightsService(SssOptions options, IMonitorClient? monitor,
             }
             fallback = r => LaunchOf(r, launches) is { } l && found.TryGetValue(l.User, out var u) ? u : null;
         }
-        var rows = Rows(records, sessions, users, machines, fallback);
-        return new RecordsView(now, hours, kind, Summarize(rows), rows.Take(300).ToList(), false, machines.Count);
+        return (users, fallback);
     }
 
     /// <summary>The account of a launch user, found by name. A name the search does not take (an apostrophe, one character) stays without SID.</summary>
@@ -489,7 +436,8 @@ public sealed class InsightsService(SssOptions options, IMonitorClient? monitor,
         var live = await m.GetFarmLiveAsync(ct);
         var recent = await m.GetRecentAsync(now.AddHours(-24), ct);
         var groups = await GroupsAsync(m, ct);
-        var machines = await m.GetMachinesAsync(ct);
+        var all = await m.GetMachinesAsync(ct);
+        var machines = all.Where(x => !x.IsLeftover(now)).ToList();
         var loads = await m.GetLoadIndexesAsync(machines.Where(x => x.Registration == 1).Select(x => x.Id).OfType<string>(), ct);
         var rows = MachineRows(machines, loads);
         var findings = Findings(live, recent, groups, rows, out var userIds);
@@ -510,7 +458,8 @@ public sealed class InsightsService(SssOptions options, IMonitorClient? monitor,
         var users = await m.GetUsersByIdAsync(userIds.Values, ct);
         findings = findings.Select(f => f.Kind is "connection" or "logon" && userIds.TryGetValue(f.Subject, out var uid) && users.TryGetValue(uid, out var u)
             ? f with { Subject = u.Name, UserName = u.Name, UserSid = u.Sid } : f).ToList();
-        return new InsightsView(now, live.Count, findings, groups, rows, false, disconnected, live.Count(x => x.ConnectionState != 2), live.Count(x => x.ConnectionState == 2));
+        return new InsightsView(now, live.Count, findings, groups, rows, false, disconnected, live.Count(x => x.ConnectionState != 2), live.Count(x => x.ConnectionState == 2), m.Failing,
+            all.Where(x => x.IsLeftover(now)).Select(x => x.Name).Take(50).ToList());
     }
 
     private static DateTimeOffset? Since(SessionInfo s, DateTimeOffset now) => s.StateChangedAt ?? (s.IdleSeconds is { } idle ? now.AddSeconds(-idle) : null);

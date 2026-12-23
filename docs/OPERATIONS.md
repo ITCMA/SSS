@@ -41,6 +41,8 @@ The **Status** tab (helpdesk members only) runs the same checks as `Test-SssSetu
 | broker | a PowerShell worker answers (time in ms) |
 | monitor | the Monitor OData service answers (time in ms) |
 | monitor-https | the Monitor is addressed over HTTPS (a warning when it is not) |
+| monitor-data | shown only when the last query for some data failed; names it |
+| notify | last result per destination of [alerts and reports](NOTIFICATIONS.md) |
 
 The API behind it is `GET /api/helpdesk/status` (helpdesk only).
 

@@ -985,6 +985,28 @@
                       "type": "string"
                     },
                     "default": []
+                  },
+                  "Country": {
+                    "description": "Country for the world map, in English or as a two-letter code (for example \"Germany\" or \"DE\"). Needed when Citrix reports no location. Empty = not on the map.",
+                    "type": "string",
+                    "default": ""
+                  },
+                  "City": {
+                    "description": "City for the world map, for example \"Berlin\". Empty or unknown = the middle of the country.",
+                    "type": "string",
+                    "default": ""
+                  },
+                  "Kind": {
+                    "description": "What this network is: Office, Home, Vpn or Other. Shown with the last places of a user. Empty = SSS names the place used on most days \"usual\".",
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "Office",
+                      "Home",
+                      "Vpn",
+                      "Other"
+                    ],
+                    "default": ""
                   }
                 },
                 "additionalProperties": false
@@ -1001,6 +1023,248 @@
               "description": "Show the user a hint in the session list when the own Workspace app is below the minimum version.",
               "type": "boolean",
               "default": true
+            },
+            "LocationHistoryDays": {
+              "description": "How many days back the helpdesk may see from where devices and users connected (map periods and the last places of a user), 0 to 30. 0 = only live sessions. This shows where people were: agree on it with your data protection officer and, where there is one, the works council.",
+              "type": "integer",
+              "default": 30
+            }
+          },
+          "additionalProperties": false
+        },
+        "Alerts": {
+          "description": "Automatic messages when something goes wrong in the site.",
+          "type": "object",
+          "properties": {
+            "Enabled": {
+              "description": "Check the site regularly and report problems.",
+              "type": "boolean",
+              "default": false
+            },
+            "CheckSeconds": {
+              "description": "Seconds between two checks (60 to 3600).",
+              "type": "integer",
+              "default": 120
+            },
+            "ConfirmMinutes": {
+              "description": "A problem is reported when it has lasted this many minutes, and as solved when it has been gone as long. 0 = at once.",
+              "type": "integer",
+              "default": 5
+            },
+            "Kinds": {
+              "description": "What is reported: Registration (a machine is switched on but not registered), Logon (slow logons in a delivery group), Load (a machine is overloaded), Failures (many connection failures) and Citrix (Broker or Monitor does not answer). Empty = everything.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Registration",
+                  "Logon",
+                  "Load",
+                  "Failures",
+                  "Citrix"
+                ]
+              },
+              "default": []
+            },
+            "MinLogons": {
+              "description": "Slow logons are reported only when a delivery group had at least this many logons in the last hour.",
+              "type": "integer",
+              "default": 5
+            },
+            "FailuresPerHour": {
+              "description": "Connection failures within one hour from which they are reported. 0 = never.",
+              "type": "integer",
+              "default": 10
+            }
+          },
+          "additionalProperties": false
+        },
+        "Notify": {
+          "description": "Destinations for alerts and problem reports (Teams, other webhooks, e-mail).",
+          "type": "object",
+          "properties": {
+            "Language": {
+              "description": "Language of the messages: en or de.",
+              "type": "string",
+              "enum": [
+                "en",
+                "de"
+              ],
+              "default": "en"
+            },
+            "Webhooks": {
+              "description": "Chat destinations such as a Teams channel.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "Name": {
+                    "description": "Name shown on the status page and in the log.",
+                    "type": "string",
+                    "default": ""
+                  },
+                  "Url": {
+                    "description": "Address of the webhook (https). It is a secret: whoever knows it can post there. Best kept in sss.local.json.",
+                    "type": "string",
+                    "default": ""
+                  },
+                  "Format": {
+                    "description": "Teams (adaptive card for a Teams workflow) or Text ({\"text\": \"...\"} for Slack, Mattermost and others).",
+                    "type": "string",
+                    "enum": [
+                      "Teams",
+                      "Text"
+                    ],
+                    "default": "Teams"
+                  },
+                  "Topics": {
+                    "description": "What is sent here: Alerts, Reports. Empty = both.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "Alerts",
+                        "Reports"
+                      ]
+                    },
+                    "default": []
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "Mail": {
+              "description": "E-mail through your own mail server.",
+              "type": "object",
+              "properties": {
+                "Host": {
+                  "description": "Mail server (SMTP). Empty = no e-mail.",
+                  "type": "string",
+                  "default": ""
+                },
+                "Port": {
+                  "description": "Port of the mail server, usually 25 or 587.",
+                  "type": "integer",
+                  "default": 25
+                },
+                "StartTls": {
+                  "description": "Encrypt the connection with STARTTLS. The server certificate must be valid. Port 465 (TLS from the first byte) is not supported.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "From": {
+                  "description": "Sender address.",
+                  "type": "string",
+                  "default": ""
+                },
+                "To": {
+                  "description": "Recipients.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": []
+                },
+                "UserName": {
+                  "description": "User name when the mail server asks for a login. Empty = without a login.",
+                  "type": "string",
+                  "default": ""
+                },
+                "PasswordFile": {
+                  "description": "File with the password (only readable for the app pool identity).",
+                  "type": "string",
+                  "default": ""
+                },
+                "Topics": {
+                  "description": "What is sent by e-mail: Alerts, Reports. Empty = both.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "Alerts",
+                      "Reports"
+                    ]
+                  },
+                  "default": []
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "Privacy": {
+          "description": "Data protection: where user names appear in evaluations, and what is kept about single people.",
+          "type": "object",
+          "properties": {
+            "UserNamesInInsights": {
+              "description": "User names in Insights (findings, crashes, failures, disconnected and parallel sessions, machine page, trend). Off = \"••• 1\" instead of the name.",
+              "type": "boolean",
+              "default": true
+            },
+            "UserNamesOnMap": {
+              "description": "User and device names on the map. Off = \"••• 1\" instead of the name.",
+              "type": "boolean",
+              "default": true
+            },
+            "UserNamesInTrend": {
+              "description": "Keep daily figures per user and show in the trend who has problems again and again. Off = nothing is kept about users, and what was kept is deleted.",
+              "type": "boolean",
+              "default": true
+            },
+            "TrendUserDays": {
+              "description": "The daily figures of users are deleted after this many days (7 to 400).",
+              "type": "integer",
+              "default": 90
+            },
+            "TrendMinPeople": {
+              "description": "The trend lists a machine or delivery group on its own only when at least this many people used it on a day (1 to 100). 1 = all. With 3 a personal PC does not show when its owner worked.",
+              "type": "integer",
+              "default": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "Trend": {
+          "description": "Daily figures for \"Overall view and trend\" in Insights.",
+          "type": "object",
+          "properties": {
+            "Enabled": {
+              "description": "Collect the daily figures and show the overall view.",
+              "type": "boolean",
+              "default": true
+            },
+            "RetentionDays": {
+              "description": "The daily figures are deleted after this many days (30 to 1100).",
+              "type": "integer",
+              "default": 400
+            }
+          },
+          "additionalProperties": false
+        },
+        "Reports": {
+          "description": "\"Report a problem\" for users.",
+          "type": "object",
+          "properties": {
+            "Enabled": {
+              "description": "Show the button \"Report a problem\" to users.",
+              "type": "boolean",
+              "default": false
+            },
+            "Directory": {
+              "description": "Folder for the reports. Empty = the folder \"reports\" in the data folder. Several servers need a shared folder.",
+              "type": "string",
+              "default": ""
+            },
+            "RetentionDays": {
+              "description": "Reports are deleted after this many days (1 to 365).",
+              "type": "integer",
+              "default": 14
+            },
+            "MaxPerUserPerDay": {
+              "description": "How many problems one user can report within 24 hours.",
+              "type": "integer",
+              "default": 10
             }
           },
           "additionalProperties": false

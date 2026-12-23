@@ -2,6 +2,39 @@
 
 All notable changes to SSS. The project follows [Semantic Versioning](docs/COMPATIBILITY.md); versions below 1.0.0 could change configuration keys between minor versions, and every such change is listed here.
 
+## 1.0.2 - 2026-12-23
+
+Map over time, a tidied Insights tab, notifications and problem reports. All existing configuration keys stay as they are; everything that sends something is off by default. **New and on: SSS keeps daily figures for the trend, per user for 90 days. Agree on it before the update or switch it off in `Sss:Privacy`.** Only the SSS server needs the update.
+
+### Added
+- Map: live, 1, 12 and 24 hours, 7 and 30 days; own networks with country and city appear without location data from Citrix; how devices come in; a box that says in plain words why devices are missing, and shows administrators which networks still need a name.
+- Last places of a user on the map and in the helpdesk view: office, home office, VPN, usual, regular or unusual place. `Sss:Environment:LocationHistoryDays` limits or switches off the history (default 30 days; **agree on it before the update** or set it to 0).
+- [Alerts](docs/NOTIFICATIONS.md) to Teams, other chats or by e-mail: lost registration, slow logons, overload, connection failures, Citrix not answering.
+- "Report a problem" for users, with the diagnosis data of the session, and a list for the helpdesk.
+- Insights: "What is different today than usual?" says in whole sentences when logons take longer, more or fewer people log on, or crashes and failures pile up, and names the machine, group or application behind it.
+- Insights: [overall view and trend](docs/INSIGHTS.md#overall-view-and-trend) compares the last 7, 30 or 90 days with the time before, rates logon time, crashes, failures, availability and load, and names the machines and groups that changed most and the users with problems on several days. SSS keeps a few figures per day for it (`Sss:Trend`).
+- [Data protection options](docs/CONFIGURATION.md#data-protection-sssprivacy) in one place (`Sss:Privacy`): user names in Insights, on the map and in the trend, how long figures of users are kept, and from how many people on a machine is listed. By default everything is shown.
+- An icon for the browser tab.
+- One refresh button per view that fetches fresh data and shows its age; after a log-off the view updates by itself within seconds.
+- Helpdesk search with `DOMAIN\name`.
+
+### Changed
+- Insights: ordered by importance; one table instead of three views of the delivery groups; logons and logon time as two strips instead of one chart with two scales; rarely needed parts are folded.
+- German texts address the reader the same way everywhere.
+- Session tables show the machine without its domain (the full name is the tooltip).
+
+### Fixed
+- Opened details (parallel sessions, cards, machine groups) no longer close when the page refreshes itself.
+- Audit: a log-off or message is recorded even when Citrix does not answer or the browser was closed meanwhile.
+- Quality: "unknown" is no longer shown where values exist.
+- Monitor: lists longer than 100 rows are read completely; a query that failed is named instead of looking like "nothing happened".
+- Insights reads crashes and failures only once per refresh.
+- The helpdesk view no longer runs over the edge of the window.
+- Insights and Environment leave out records of machines that are long gone (in no delivery group, no session, not registered for more than 30 days); Insights names them in one line.
+- The availability of a machine that is not registered is no longer shown as "registered".
+- Map: "Kempten" is found as "Kempten (Allgäu)"; such cities no longer end up in the middle of the country.
+- `install.ps1 -Uninstall` also removes the anonymous access rule of `/metrics`.
+
 ## 1.0.1 - 2026-12-22
 
 Fixes found on a real farm after 1.0.0 and in a review of the whole code. Only the SSS server needs the update; the VDA script is unchanged.

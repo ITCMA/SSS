@@ -169,6 +169,59 @@ public class InsightsApiTests : IClassFixture<HelpdeskOnFactory>, IClassFixture<
     public InsightsApiTests(HelpdeskOnFactory a, AuditorFactory b) { _helpdesk = a.NewClient(); _auditor = b.NewClient(); }
 
     [Fact]
+    public async Task Names_can_be_taken_out_of_insights_and_map()
+    {
+        string[] paths = ["insights", "insights/more", "insights/records?kind=faults&hours=24", "insights/records?kind=failures&hours=24", "insights/machine?name=rds-01.demo.local", "insights/trend?days=30", "insights/map"];
+        using var app = new HelpdeskOnFactory();
+        using var strict = app.WithWebHostBuilder(b => { b.UseSetting("Sss:Privacy:UserNamesInInsights", "false"); b.UseSetting("Sss:Privacy:UserNamesOnMap", "false"); });
+        var open = app.CreateClient();
+        var closed = strict.CreateClient();
+        var named = 0;
+        foreach (var path in paths)
+        {
+            var shown = await (await open.GetAsync("/api/helpdesk/" + path)).Content.ReadAsStringAsync();
+            var r = await closed.GetAsync("/api/helpdesk/" + path);
+            r.EnsureSuccessStatusCode();
+            var hidden = await r.Content.ReadAsStringAsync();
+            if (System.Text.RegularExpressions.Regex.IsMatch(shown, "demo\\.(anna|ben|carla|dirk)|Alex Demo|Sam Muster")) named++;
+            Assert.DoesNotMatch("demo\\.(anna|ben|carla|dirk)|Alex Demo|Sam Muster|S-1-5-21", hidden);
+        }
+        Assert.True(named >= 6, $"Only {named} views show names by default.");
+    }
+
+    [Fact]
+    public async Task The_trend_is_for_the_helpdesk_and_knows_three_periods()
+    {
+        var t = await (await _helpdesk.GetAsync("/api/helpdesk/insights/trend?days=30")).Json();
+        Assert.Equal(30, t.GetProperty("days").GetInt32());
+        Assert.Equal(7, t.GetProperty("rows").GetArrayLength());
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await _helpdesk.GetAsync("/api/helpdesk/insights/trend?days=8")).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await _auditor.GetAsync("/api/helpdesk/insights/trend?days=7")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Places_and_periods_are_for_the_helpdesk_and_checked()
+    {
+        var map = await (await _helpdesk.GetAsync("/api/helpdesk/insights/map?period=7d")).Json();
+        Assert.Equal("7d", map.GetProperty("period").GetString());
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await _helpdesk.GetAsync("/api/helpdesk/insights/map?period=1y")).StatusCode);
+        const string places = "/api/helpdesk/users/places?sid=S-1-5-21-1-1-1-1001";
+        Assert.True((await (await _helpdesk.GetAsync(places)).Json()).GetProperty("places").GetArrayLength() > 0);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await _helpdesk.GetAsync("/api/helpdesk/users/places?sid=x%27")).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await _auditor.GetAsync(places)).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await _auditor.GetAsync("/api/helpdesk/reports")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Problem_reports_do_not_exist_until_they_are_switched_on_and_need_the_token()
+    {
+        Assert.False((await (await _helpdesk.GetAsync("/api/me")).Json()).GetProperty("reports").GetBoolean());
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, (await _helpdesk.GetAsync("/api/helpdesk/reports")).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await _helpdesk.PostJson("/api/reports", new { category = "slow" }, csrf: false)).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, (await _helpdesk.PostJson("/api/reports", new { category = "slow" })).StatusCode);
+    }
+
+    [Fact]
     public async Task The_helpdesk_reads_insights_group_statistics_and_a_user_summary()
     {
         var ins = await (await _helpdesk.GetAsync("/api/helpdesk/insights")).Json();
@@ -199,7 +252,7 @@ public class InsightsApiTests : IClassFixture<HelpdeskOnFactory>, IClassFixture<
     {
         var live = new[] { new Sss.Web.Citrix.MonitorSession("k1", "vdi.demo.local", "DG", true, null, null, null, "PC1", "10.1.2.3", null, UserId: 7, ClientCountry: " Germany ", ClientCity: "Munich") };
         var users = new Dictionary<long, Sss.Web.Citrix.MonitorUser> { [7] = new("Alex Demo", "S-1-5-21-1-1-1-7") };
-        var p = Assert.Single(InsightsService.MapPoints(live, users));
+        var p = Assert.Single(LocationService.MapPoints(live, users));
         Assert.Equal(("Alex Demo", "Germany", "Munich", "PC1"), (p.User, p.Country, p.City, p.Device));
     }
 
@@ -208,7 +261,7 @@ public class InsightsApiTests : IClassFixture<HelpdeskOnFactory>, IClassFixture<
     {
         var live = new[] { new Sss.Web.Citrix.MonitorSession("K1", "vdi", "DG", true, null, null, null, "PC1", null, null, UserId: 99), new Sss.Web.Citrix.MonitorSession("k2", "vdi", "DG", true, null, null, null, "PC2", null, null) };
         var byKey = new Dictionary<string, (string Name, string Sid)>(StringComparer.OrdinalIgnoreCase) { ["k1"] = ("DEMO\\anna", "S-1-5-21-1-1-1-5") };
-        var points = InsightsService.MapPoints(live, new Dictionary<long, Sss.Web.Citrix.MonitorUser>(), byKey);
+        var points = LocationService.MapPoints(live, new Dictionary<long, Sss.Web.Citrix.MonitorUser>(), byKey);
         Assert.Equal(["DEMO\\anna", ""], points.OrderByDescending(p => p.User).Select(p => p.User).ToArray());
     }
 

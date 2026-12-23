@@ -12,7 +12,7 @@ public sealed class StatusService(
     SssOptions options, HelpdeskAccess helpdesk, TimeProvider clock,
     IBrokerClient? broker = null, IMonitorClient? monitor = null, IReadOnlyList<string>? unknownConfigKeys = null,
     ControllerDirectory? controllers = null, ControllerDiscoveryService? discovery = null, AuditForwarder? forwarder = null, string? auditDirectory = null,
-    InstanceRegistry? instances = null)
+    InstanceRegistry? instances = null, Notifier? notifier = null)
 {
     private static readonly DateTimeOffset Started = new(Process.GetCurrentProcess().StartTime.ToUniversalTime());
 
@@ -65,6 +65,9 @@ public sealed class StatusService(
 
         if (controllers is not null) checks.AddRange(ControllerChecks(controllers, discovery));
         if (forwarder is not null) checks.AddRange(SinkChecks(forwarder));
+        if (monitor is { Failing.Count: > 0 }) checks.Add(new("monitor-data", null, "last query failed: " + string.Join(", ", monitor.Failing)));
+        if (notifier is not null)
+            foreach (var (name, error) in notifier.States) checks.Add(new("notify", error is null, error ?? "delivered", name));
         if (instances is not null) checks.AddRange(InstanceChecks(instances));
 
         return checks;

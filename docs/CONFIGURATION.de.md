@@ -62,7 +62,7 @@ SSS hat absichtlich keine Konfigurations-GUI: Eine Webseite, die ihre eigene Kon
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|
 | `Group` | `""` | AD-Gruppe (`DOMÄNE\Gruppe`), deren Mitglieder alle Helpdesk-Rechte haben (Stufe 3: Benutzer suchen, Sitzungen sehen und abmelden, Nachrichten senden, Prozesse, Profil, Expertenansicht, Status). Bleibt für bestehende Installationen; feinere Stufen stehen in `Sss:Roles`. Wird beim Start in eine SID aufgelöst; gelingt das nicht, gibt die Gruppe nichts frei. |
-| `ReasonRequired` | `false` | Mit `true` für jedes Abmelden, jede Nachricht, Prozessliste, jedes Profil und Prozess-Beenden durch das Helpdesk eine Ticketnummer oder einen Grund verlangen (beliebiger Text, wird nicht geprüft); er steht im Audit-Protokoll. Siehe [Rollen](ROLES.de.md#ticketnummer-oder-grund-pflicht). |
+| `ReasonRequired` | `false` | Mit `true` für jedes Abmelden, jede Nachricht, Prozessliste, jedes Profil und Prozess-Beenden durch das Helpdesk eine Ticketnummer oder einen Grund verlangen (beliebiger Text, wird nicht geprüft); er steht im Audit-Protokoll. Siehe [Rollen](ROLES.de.md#ticketnummer-oder-grund-optional-auf-wunsch-pflicht). |
 | `BulkAlertThreshold` | `5` | Eine Helpdesk-Anfrage, die so viele Sitzungen oder mehr abmeldet, schreibt zusätzlich das Ereignis `alert:bulk-logoff`. 0 = aus. |
 | `MaxSessions` | `1000` | Obergrenze der farmweiten Sitzungsübersicht. |
 | `MessageTitle` | `IT Helpdesk` | Titel der Nachrichten, die an eine Sitzung gesendet werden. |
@@ -150,9 +150,35 @@ Pro Benutzer (pro IP, wenn kein Benutzer bekannt ist), pro Server.
 
 Format und Felder: [Audit-Protokoll](AUDIT.de.md#der-eintrag).
 
+## Datenschutz (`Sss:Privacy`)
+
+Standardmäßig sieht der Helpdesk alles. Jede Option macht es strenger; welche ihr braucht, klärt ihr mit dem Datenschutzbeauftragten und, falls vorhanden, dem Betriebsrat.
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `UserNamesInInsights` | `true` | Benutzernamen in Insights: Auffälligkeiten, Abstürze, Fehler, getrennte und parallele Sitzungen, Maschinenseite, Tendenz. `false` = „••• 1“ statt des Namens, ohne Knopf zum Benutzer und ohne Gerätenamen. |
+| `UserNamesOnMap` | `true` | Benutzer- und Gerätenamen auf der Karte. `false` = stattdessen „••• 1“. |
+| `UserNamesInTrend` | `true` | Tageswerte je Benutzer speichern (Anmeldungen, Anmeldezeit, Fehler, Abstürze) und zeigen, wer immer wieder Probleme hat. `false` = über Benutzer wird nichts gespeichert, Vorhandenes wird gelöscht. |
+| `TrendUserDays` | `90` | Die Tageswerte der Benutzer werden nach so vielen Tagen gelöscht (7 bis 400). |
+| `TrendMinPeople` | `1` | Die Tendenz speichert eine Maschine oder Bereitstellungsgruppe nur einzeln, wenn mindestens so viele Personen sie an einem Tag benutzt haben (1 bis 100). `1` = alle. Mit `3` verrät ein persönlicher PC nicht, wann sein Besitzer gearbeitet hat. |
+
+```json
+"Sss": {
+  "Privacy": {
+    "UserNamesInInsights": true,
+    "UserNamesOnMap": true,
+    "UserNamesInTrend": true,
+    "TrendUserDays": 90,
+    "TrendMinPeople": 1
+  }
+}
+```
+
+Änderungen gelten nach einem Neustart des App-Pools. Strengere Werte entfernen auch, was die Tendenz schon gespeichert hat, wenige Minuten nach dem Start; gelockerte lesen es nach, soweit der Monitor es noch hat. Sitzungsliste, Helpdesk-Suche, die Seite eines Benutzers, Problemmeldungen und Audit-Protokoll arbeiten immer mit Namen. Verwandt: `Sss:Environment:LocationHistoryDays` (wie weit Standorte zurückreichen, `0` = nur live), `Sss:Audit:RetentionDays`, `Sss:Reports:RetentionDays`, `Sss:Trend:RetentionDays`.
+
 ## Datenordner (`Sss:DataDirectory`)
 
-Standard `data` neben der Anwendung. Enthält, was SSS zwischen Neustarts behält: die Weiterleitungs-Positionen der Audit-Ziele, die zwischengespeicherte Controller-Liste und die Ausleit-Markierung. Die App-Pool-Identität braucht *Ändern* (`install.ps1` setzt es). Bleibt bei Updates erhalten.
+Standard `data` neben der Anwendung. Enthält, was SSS zwischen Neustarts behält: die Weiterleitungs-Positionen der Audit-Ziele, die zwischengespeicherte Controller-Liste, die Ausleit-Markierung und die Tageswerte der Tendenz. Die App-Pool-Identität braucht *Ändern* (`install.ps1` setzt es). Bleibt bei Updates erhalten.
 
 ## SSS-Server (`Sss:Instances`)
 
@@ -169,11 +195,55 @@ Siehe [Serverliste und Konfiguration](MULTI-SERVER.de.md#serverliste-und-konfigu
 
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|
-| `Locations` | `[]` | Ihre Standorte: eine Liste aus `{ "Name": "...", "Networks": [ "10.20.0.0/16", ... ] }`. Der Reiter Umgebung zählt Sitzungen je Standort; das genaueste Netz gewinnt. |
+| `Locations` | `[]` | Ihre Standorte: eine Liste aus `{ "Name": "...", "Networks": [ "10.20.0.0/16", ... ] }`. Der Reiter Umgebung zählt Sitzungen je Standort; das genaueste Netz gewinnt. Drei weitere Schlüssel bringen ein Netz auf die [Karte](MAP.de.md): `Country` (englischer Name oder zweistelliger Code), `City` und `Kind` (`Office`, `Home`, `Vpn` oder `Other`), angezeigt bei den letzten Standorten eines Benutzers. |
+| `LocationHistoryDays` | `30` | Wie viele Tage Karte und letzte Standorte eines Benutzers zurückreichen (0 bis 30). 0 = nur Live-Sitzungen. Das zeigt, wo Menschen waren: mit dem Datenschutzbeauftragten abstimmen. |
 | `MinClientVersion` | `{}` | Älteste akzeptierte Workspace-App-Version je Plattform (`"*"` = jede andere Plattform). Ältere Clients werden im Reiter Umgebung markiert, ihre Benutzer bekommen einen Hinweis. Leer = keine Prüfung. |
 | `HintOutdatedClient` | `true` | Dem Benutzer den Hinweis zeigen, wenn die eigene Workspace-App unter dem Minimum liegt. |
 
 Details und Datenschutzhinweise: [Umgebung](ENVIRONMENT.de.md). Die Feldnamen von Client-Version und Plattform im Monitor sind `Sss:Citrix:Monitor:ClientVersionField` und `ClientPlatformField`.
+
+## Benachrichtigungen (`Sss:Alerts`)
+
+Beschreibung und Beispiele zu diesem und den nächsten beiden Abschnitten: [Benachrichtigungen und Problemmeldungen](NOTIFICATIONS.de.md).
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `Enabled` | `false` | Die Umgebung beobachten und Probleme an die Ziele aus `Sss:Notify` melden. |
+| `CheckSeconds` | `120` | Sekunden zwischen zwei Prüfungen (60 bis 3600). |
+| `ConfirmMinutes` | `5` | Ein Problem wird gemeldet, wenn es so lange anhält, und als behoben, wenn es ebenso lange weg ist. 0 = sofort. |
+| `Kinds` | `[]` | `Registration`, `Logon`, `Load`, `Failures`, `Citrix`. Leer = alle. |
+| `MinLogons` | `5` | Langsame Anmeldungen zählen erst ab so vielen Anmeldungen einer Bereitstellungsgruppe in der letzten Stunde. |
+| `FailuresPerHour` | `10` | Ab so vielen Verbindungsfehlern in einer Stunde wird gemeldet. 0 = nie. |
+
+## Ziele der Nachrichten (`Sss:Notify`)
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `Language` | `en` | Sprache der Nachrichten: `en` oder `de`. |
+| `Webhooks` | `[]` | Liste aus `Name`, `Url` (geheim, am besten in `sss.local.json`), `Format` (`Teams` = adaptive Karte für einen Teams-Workflow, `Text` = `{"text": "..."}` für Slack, Mattermost und andere) und `Topics` (`Alerts`, `Reports`; leer = beides). |
+| `Mail:Host`, `Mail:Port` | `""`, `25` | Mailserver. Leer = keine E-Mail. |
+| `Mail:StartTls` | `true` | Mit STARTTLS verschlüsseln. Port 465 wird nicht unterstützt. |
+| `Mail:From`, `Mail:To` | `""`, `[]` | Absender und Liste der Empfänger. |
+| `Mail:UserName`, `Mail:PasswordFile` | `""` | Anmeldung, falls der Mailserver eine verlangt. Das Kennwort wird aus der Datei gelesen. |
+| `Mail:Topics` | `[]` | `Alerts`, `Reports`; leer = beides. |
+
+## Gesamtblick und Tendenz (`Sss:Trend`)
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `Enabled` | `true` | Wenige Zahlen je Tag sammeln und in Insights „Gesamtblick und Tendenz“ zeigen. |
+| `RetentionDays` | `400` | Die Tageswerte werden nach so vielen Tagen gelöscht (30 bis 1100). |
+
+Die Zahlen liegen im Ordner `trend` des Datenordners, bei mehreren Servern in dem von `Sss:Instances:Directory`; dort schreibt sie ein Server. Was über einzelne Personen gespeichert wird: [Datenschutz](#datenschutz-sssprivacy). Details: [Insights](INSIGHTS.de.md#gesamtblick-und-tendenz).
+
+## Problemmeldungen (`Sss:Reports`)
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `Enabled` | `false` | Benutzer sehen den Knopf *Problem melden*. |
+| `Directory` | `""` | Ordner der Meldungen. Leer = `reports` im Datenordner. Mehrere Server brauchen einen gemeinsamen Ordner. |
+| `RetentionDays` | `14` | Meldungen werden nach so vielen Tagen gelöscht (1 bis 365). |
+| `MaxPerUserPerDay` | `10` | Meldungen, die ein Benutzer in 24 Stunden senden kann. |
 
 ## Metriken (`Sss:Metrics`)
 

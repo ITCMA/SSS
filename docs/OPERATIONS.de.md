@@ -41,6 +41,8 @@ Der Reiter **Status** (nur Helpdesk-Mitglieder) führt dieselben Prüfungen wie 
 | broker | ein PowerShell-Worker antwortet (Zeit in ms) |
 | monitor | der Monitor-OData-Dienst antwortet (Zeit in ms) |
 | monitor-https | der Monitor wird über HTTPS angesprochen (sonst eine Warnung) |
+| monitor-data | erscheint nur, wenn die letzte Abfrage bestimmter Daten fehlschlug; nennt sie |
+| notify | letztes Ergebnis je Ziel der [Benachrichtigungen und Meldungen](NOTIFICATIONS.de.md) |
 
 Die API dahinter ist `GET /api/helpdesk/status` (nur Helpdesk).
 
