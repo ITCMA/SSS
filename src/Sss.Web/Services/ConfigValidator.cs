@@ -91,9 +91,15 @@ public static partial class ConfigValidator
         if (i.Directory.Length > 0 && o.DataProtection.KeyDirectory.Length == 0)
             Warn("Several servers are configured (Sss:Instances) but Sss:DataProtection:KeyDirectory is empty: a CSRF token of one server is rejected by the others unless the load balancer is sticky.");
 
+        if (o.Environment.PreferOfflineGeoIp && !o.Environment.OfflineGeoIp)
+            Warn("Sss:Environment:PreferOfflineGeoIp needs OfflineGeoIp enabled.");
         foreach (var loc in o.Environment.Locations)
         {
             if (string.IsNullOrWhiteSpace(loc.Name) || loc.Name.Length > 60 || loc.Name.Any(char.IsControl)) Error("Sss:Environment:Locations: every location needs a name of up to 60 plain characters.");
+            if (loc.Latitude.HasValue != loc.Longitude.HasValue ||
+                loc.Latitude is double lat && !(lat >= -90 && lat <= 90) ||
+                loc.Longitude is double lon && !(lon >= -180 && lon <= 180))
+                Error("Sss:Environment:Locations needs both Latitude (-90..90) and Longitude (-180..180), or neither.");
             if (loc.Networks.Length == 0) Error($"Sss:Environment:Locations '{loc.Name}' lists no networks.");
             foreach (var n in loc.Networks)
                 if (EnvironmentService.ParseNetwork(n) is null) Error($"Sss:Environment:Locations '{loc.Name}': '{n}' is not a network like 10.20.0.0/16 or an address.");

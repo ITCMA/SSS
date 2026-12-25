@@ -49,13 +49,19 @@ The report contains: user, session, machine, delivery group, state, start, clien
 
 A user can send 3 reports per minute and 10 per day. Reports are small files in the data folder (`data\reports`) and are deleted after 14 days. Several servers need a shared folder (`Sss:Reports:Directory`).
 
+**Finding a report.** The eight-character number in the confirmation also appears on the report and in its notification. Search by number or prefix. The list shows 25 entries per page, open before closed. The heading counts all open reports even during a search. Sort each group by age or category. Reports open for at least 24 hours are marked. The [ticket requirement](ROLES.md) applies when closing a report.
+
+**Delivery.** SSS saves pending destinations in the report file and resumes after restart. *Notification pending* stays visible while delivery fails. The worker retries outstanding destinations when it next wakes. A crash between delivery and saving the acknowledgement can cause a duplicate. New destinations do not receive old reports. Disabling reports pauses delivery. Expiry ends delivery.
+
+**Multiple servers.** Use identical destinations and a shared directory supporting exclusive file locks and atomic renames. Leave the empty `.reports.lock` and `.sender.lock` files in place. Upgrade all servers together because earlier versions do not recognize the locks or pending deliveries.
+
 ## Destinations
 
 - **Teams**: in the channel choose *Workflows* and a template that posts to the channel when a webhook request is received, then copy the address. The older Office 365 connectors have been retired by Microsoft. `Format`: `Teams`.
 - **Slack, Mattermost and others** that accept `{"text": "..."}`: `Format`: `Text`.
 - **E-mail**: through your own mail server, with STARTTLS (switch it off only inside a protected network). Port 465 is not supported. A login takes its password from a file (`PasswordFile`) that only the app pool identity can read.
 
-`Topics` (`Alerts`, `Reports`) sends each topic to its own destination. A delivery is tried three times; the last error of each destination is on the **Status** page. Webhook addresses are never shown or logged in full.
+`Topics` (`Alerts`, `Reports`) sends each topic to its own destination. Each delivery round makes up to three attempts. The last error of each destination is on the **Status** page. Webhook addresses are never shown or logged in full.
 
 ## Privacy
 

@@ -221,3 +221,84 @@ public class LocationTests
         Assert.Contains("contains(tolower(UserName),'ann')", q);
     }
 }
+
+public class OfflineTests
+{
+    [Fact]
+    public void Site_coordinates_override_wrong_city_and_survive_history()
+    {
+        var own = new NetworkPlaces([new LocationOptions { Name = "Branch", Networks = ["10.1.0.0/16"], Latitude = 0, Longitude = -10 }]);
+        var p = LocationService.PlaceOf(own, "10.1.1.2", "FR", "Paris", "direct");
+        Assert.Equal("network", p.Source);
+        Assert.Equal(0d, p.Latitude);
+        Assert.Equal(-10d, p.Longitude);
+        var c = new ConnectionRecord("k", DateTimeOffset.UtcNow, null, "client", "10.1.1.2", "FR", "Paris", null, "client");
+        Assert.Equal(-10d, Assert.Single(LocationService.Places([c], own)).Longitude);
+        var gateway = LocationService.PlaceOf(own, c.Address, null, null, "gateway");
+        Assert.Null(gateway.Latitude);
+        Assert.Null(gateway.Network);
+    }
+
+    [Fact]
+    public void Vpn_does_not_pin_the_user_at_the_tunnel_exit()
+    {
+        var own = new NetworkPlaces([new LocationOptions { Name = "Tunnel", Networks = ["10.0.0.0/8"], Kind = "Vpn", Country = "DE", City = "Berlin" }]);
+        var p = LocationService.PlaceOf(own, "10.0.0.2", "FR", "Paris", "direct");
+        Assert.Equal("vpn", p.Kind);
+        Assert.Empty(p.City);
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1", false)]
+    [InlineData("::ffff:10.1.2.3", false)]
+    [InlineData("100.64.1.2", false)]
+    [InlineData("2001:db8::1", false)]
+    [InlineData("fc00::1", false)]
+    [InlineData("8.8.8.8", true)]
+    [InlineData("2606:4700:4700::1111", true)]
+    public void Only_public_addresses_are_candidates(string ip, bool expected) =>
+        Assert.Equal(expected, OfflineCity.Public(IPAddress.Parse(ip)));
+
+    [Fact]
+    public void Missing_database_is_optional()
+    {
+        using var db = new OfflineCity(true, Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()), Microsoft.Extensions.Logging.Abstractions.NullLogger<OfflineCity>.Instance);
+        Assert.Equal("unavailable", db.Status);
+        Assert.False(db.FileFound);
+        Assert.False(db.Check().Ok);
+        Assert.Null(db.BuiltUtc);
+        Assert.Equal(0, db.Lookups);
+        Assert.Null(db.Find("8.8.8.8"));
+    }
+
+    [Fact]
+    public void Disabled_file_is_distinct_from_a_loaded_database()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = dir.CreateSubdirectory("geo");
+            File.WriteAllText(Path.Combine(path.FullName, "city.mmdb"), "invalid");
+            using var db = new OfflineCity(false, dir.FullName, Microsoft.Extensions.Logging.Abstractions.NullLogger<OfflineCity>.Instance);
+            Assert.True(db.FileFound);
+            Assert.Equal("off", db.Status);
+            Assert.Null(db.BuiltUtc);
+            Assert.Equal(0, db.Hits);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void City_database_needs_complete_records()
+    {
+        var row = new Dictionary<string, object>
+        {
+            ["country"] = new Dictionary<string, object> { ["iso_code"] = "GB" },
+            ["city"] = new Dictionary<string, object> { ["names"] = new Dictionary<string, object> { ["en"] = "London" } },
+            ["location"] = new Dictionary<string, object> { ["latitude"] = 51.5, ["longitude"] = -0.1 }
+        };
+        Assert.Equal("London", OfflineCity.Decode(row)?.City);
+        row.Remove("city");
+        Assert.Null(OfflineCity.Decode(row));
+    }
+}

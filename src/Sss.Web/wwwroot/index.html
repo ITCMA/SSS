@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="app.css">
   <script src="worldmap.js" defer></script>
   <script src="insightcharts.js" defer></script>
+  <script src="offline.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -79,9 +80,19 @@
       <!-- Problems users reported (only when "Report a problem" is switched on) -->
       <div id="hd-reports" hidden>
         <h3 id="hd-reports-h"></h3>
+        <div class="rowactions">
+          <label><span data-i18n="repNumber">Report number</span> <input type="search" id="rep-number" maxlength="8" size="9" autocomplete="off"></label>
+          <select id="rep-sort" data-i18n-aria="repSort" aria-label="Sort reports">
+            <option value="new" data-i18n="repNewest">Newest first</option>
+            <option value="old" data-i18n="repOldest">Oldest first</option>
+            <option value="category" data-i18n="repCategory">Category</option>
+          </select>
+          <button type="button" id="rep-prev" data-i18n="repPrev">Previous</button>
+          <span id="rep-page" aria-live="polite"></span>
+          <button type="button" id="rep-next" data-i18n="repNext">Next</button>
+        </div>
         <div id="hd-reports-open" class="reports"></div>
-        <p id="hd-reports-none" class="muted" hidden data-i18n="repNone">No open reports.</p>
-        <details id="hd-reports-done" class="fold"><summary></summary><div class="reports"></div></details>
+        <p id="hd-reports-none" class="muted" hidden data-i18n="repEmpty">No matching reports.</p>
       </div>
 
       <div class="section-head">
@@ -105,11 +116,34 @@
       <div class="table-wrap"><table id="sys-table"><caption class="sr" data-i18n="statusTitle"></caption><thead></thead><tbody></tbody></table></div>
       <details id="cfg" class="cfg">
         <summary data-i18n="cfgTitle">Effective configuration</summary>
-        <p class="muted" data-i18n="cfgHint">The settings SSS runs with and where each value comes from. Read only.</p>
+        <p id="geo-state" role="status"></p>
+        <p class="muted" data-i18n="cfgHint"></p>
+        <div class="rowactions">
+          <button type="button" id="cfg-export" data-i18n="cfgExport" disabled></button>
+          <button type="button" id="cfg-reset" data-i18n="cfgReset"></button>
+        </div>
+        <p id="cfg-mode" role="status"></p>
+        <div class="rowactions">
+          <input id="cfg-reason" maxlength="256" data-i18n-ph="cfgReason" aria-label="Reason">
+          <button type="button" id="cfg-validate" data-i18n="cfgValidate" disabled></button>
+          <button type="button" id="cfg-save" data-i18n="cfgSave" disabled></button>
+          <button type="button" id="cfg-restore" data-i18n="cfgRestore" disabled></button>
+          <button type="button" id="cfg-activate" data-i18n="cfgActivate" disabled></button>
+        </div>
+        <p id="cfg-feedback" role="status"></p>
+        <pre id="cfg-preview" hidden></pre>
+        <details class="fold">
+          <summary data-i18n="geoTools"></summary>
+          <p data-i18n="geoInstall"></p>
+          <p><a href="https://db-ip.com/db/download/ip-to-city-lite" target="_blank" rel="noopener noreferrer" data-i18n="geoDownload"></a></p>
+          <label>MMDB / MMDB.GZ <input id="geo-file" type="file" accept=".mmdb,.gz"></label>
+          <button type="button" id="geo-save" data-i18n="geoSave"></button>
+          <p id="geo-result" role="status"></p>
+        </details>
         <div class="toolbar">
           <label class="grow"><span class="sr" data-i18n="filter">Filter</span><input id="cfg-filter" type="search" autocomplete="off" data-i18n-ph="filterPlaceholder"></label>
           <label class="inline"><span class="sr" data-i18n="colSource">Source</span><select id="cfg-source"></select></label>
-          <label class="inline"><input id="cfg-changed" type="checkbox" checked> <span data-i18n="cfgOnlyChanged">Only settings that were changed</span></label>
+          <label class="inline"><input id="cfg-changed" type="checkbox"> <span data-i18n="cfgOnlyChanged">Only settings that were changed</span></label>
         </div>
         <div class="table-wrap"><table id="cfg-table"><caption class="sr" data-i18n="cfgTitle"></caption><thead></thead><tbody></tbody></table></div>
         <p id="cfg-none" class="muted" hidden data-i18n="auditNone">Nothing found.</p>
@@ -379,7 +413,7 @@
     </div>
   </main>
 
-  <footer class="muted"><span id="updated"></span>SSS – Session Self Service</footer>
+  <footer class="muted"><a id="geo-credit" href="https://db-ip.com/" rel="noopener noreferrer" target="_blank">IP Geolocation by DB-IP</a> <span> <a href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">GeoNames</a> cities500 · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> · Natural Earth </span><span id="updated"></span>SSS – Session Self Service</footer>
 
   <dialog id="ins-detail" class="wide" aria-labelledby="ins-detail-h">
     <div class="dlg-head">
@@ -451,6 +485,18 @@
       <div class="actions">
         <button value="cancel" formnovalidate data-i18n="cancel">Cancel</button>
         <button value="ok" id="message-ok" data-i18n="hdSend">Send</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="rep-finish" aria-labelledby="rep-finish-title">
+    <form method="dialog">
+      <h2 id="rep-finish-title"></h2>
+      <label for="rep-reason" id="rep-reason-label" class="fieldlabel"></label>
+      <input id="rep-reason" type="text" maxlength="200" autocomplete="off" autofocus>
+      <div class="actions">
+        <button value="cancel" formnovalidate data-i18n="cancel">Cancel</button>
+        <button value="ok" data-i18n="repClose">Done</button>
       </div>
     </form>
   </dialog>

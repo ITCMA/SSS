@@ -64,6 +64,12 @@ public sealed class SssOptions
 /// on-premises sites report no location for a client, so locations are the networks you assign to a name (and, for the map, to a city).</summary>
 public sealed class EnvironmentOptions
 {
+    /// <summary>Use the local geo/city.mmdb in the data folder for public client addresses when a city is missing. No external requests.</summary>
+    public bool OfflineGeoIp { get; set; }
+
+    /// <summary>Prefer a successful offline public IP estimate over the city reported by Citrix. Requires OfflineGeoIp.</summary>
+    public bool PreferOfflineGeoIp { get; set; }
+
     /// <summary>Your sites or offices, each with the networks (CIDR or single address) its clients connect from.</summary>
     public LocationOptions[] Locations { get; set; } = [];
 
@@ -81,6 +87,12 @@ public sealed class EnvironmentOptions
 
 public sealed class LocationOptions
 {
+    /// <summary>Optional site latitude in decimal degrees, together with Longitude.</summary>
+    public double? Latitude { get; set; }
+
+    /// <summary>Optional site longitude in decimal degrees, together with Latitude.</summary>
+    public double? Longitude { get; set; }
+
     /// <summary>Name shown in the Environment tab, for example the office or data center.</summary>
     public string Name { get; set; } = "";
 
@@ -492,7 +504,7 @@ public sealed class HelpdeskOptions
     public string Group { get; set; } = "";
 
     /// <summary>Require a ticket number or reason for every helpdesk action that changes something or reads processes or
-    /// profiles (log-off, message, end process). Free text; the content is not checked, it is written to the audit log. Off by default: the field stays
+    /// profiles (log-off, message, end process, close report). Free text; the content is not checked, it is written to the audit log. Off by default: the field stays
     /// available and is logged when filled in.</summary>
     public bool ReasonRequired { get; set; }
 

@@ -158,8 +158,12 @@ builder.Services.AddSingleton<StatusService>(sp => new StatusService(
     sp.GetService<IBrokerClient>(), sp.GetService<IMonitorClient>(), unknownConfigKeys,
     sp.GetService<ControllerDirectory>(), sp.GetService<ControllerDiscoveryService>(), sp.GetRequiredService<AuditForwarder>(), auditDir,
     sp.GetRequiredService<InstanceRegistry>(), sp.GetRequiredService<Notifier>()));
-builder.Services.AddSingleton(sp => new LocationService(options, sp.GetService<IMonitorClient>(), sp.GetService<IHelpdeskProvider>(), sp.GetRequiredService<TimeProvider>(), mockProvider));
+builder.Services.AddSingleton(sp => new OfflineCity(options.Environment.OfflineGeoIp, dataDir, sp.GetRequiredService<ILogger<OfflineCity>>()));
+builder.Services.AddSingleton(sp => new LocationService(options, sp.GetService<IMonitorClient>(), sp.GetService<IHelpdeskProvider>(), sp.GetRequiredService<TimeProvider>(), mockProvider, sp.GetRequiredService<OfflineCity>()));
 builder.Services.AddSingleton(sp => new Notifier(options.Notify, sp.GetRequiredService<ILogger<Notifier>>()));
+builder.Services.AddSingleton<RetentionService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionService>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ReportService>());
 builder.Services.AddSingleton(sp => new ReportService(options, sp.GetRequiredService<SessionService>(), sp.GetRequiredService<Notifier>(), sp.GetRequiredService<AuditLog>(),
     sp.GetRequiredService<TimeProvider>(), dataDir, sp.GetRequiredService<ILogger<ReportService>>()));
 builder.Services.AddHostedService(sp => new AlertService(options, sp.GetService<IBrokerClient>(), sp.GetService<IMonitorClient>(), sp.GetRequiredService<InsightsService>(),
@@ -232,12 +236,14 @@ builder.Services.AddRateLimiter(rl =>
 });
 
 var app = builder.Build();
+var configEditor = new ConfigEditor(app.Environment.ContentRootPath, app.Environment.IsDevelopment(), options, builder.Configuration,
+    app.Services.GetRequiredService<IDataProtectionProvider>());
 
 foreach (var key in unknownConfigKeys)
     app.Logger.LogWarning("Unknown configuration key {Key} is ignored.", key);
 
 if (!mockProvider && options.Citrix.Monitor.Enabled && ODataMonitorClient.BuildBaseAddresses(options.Citrix).Any(u => u.Scheme == Uri.UriSchemeHttp))
-    app.Logger.LogWarning("Monitor OData is accessed over HTTP (Windows authentication without transport encryption). Remove Sss:Citrix:Monitor:UseHttps=false or set Sss:Citrix:Monitor:BaseUrl to an https:// address.");
+    app.Logger.LogWarning(OpsLoggerProvider.MonitorHttpStartup, "Monitor OData is accessed over HTTP (Windows authentication without transport encryption). Remove Sss:Citrix:Monitor:UseHttps=false or set Sss:Citrix:Monitor:BaseUrl to an https:// address.");
 
 // ---------------------------------------------------------------------------------------------
 // Pipeline (order matters)
@@ -275,6 +281,7 @@ app.Use(async (ctx, next) =>
     var h = ctx.Response.Headers;
     h.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
     h.XContentTypeOptions = "nosniff";
+    h["X-DNS-Prefetch-Control"] = "off";
     h.XFrameOptions = "DENY";
     h.Append("Referrer-Policy", "no-referrer");
     h.Append("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
@@ -310,7 +317,7 @@ app.UseStaticFiles(new StaticFileOptions
 // ---------------------------------------------------------------------------------------------
 // API. Every handler resolves the caller with ResolveUser (never from parameters).
 // ---------------------------------------------------------------------------------------------
-var uidPattern = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
+var uidPattern = new Regex(@"^[A-Za-z0-9_-]{1,64}\z", RegexOptions.Compiled);
 
 // Load balancer probe: no details, no identity. 503 only when the Broker (needed to list and log off sessions) fails.
 if (options.Health.Enabled)
@@ -665,7 +672,7 @@ hd.MapPost("/message", async (HttpContext http, HelpdeskMessageRequest body, Hel
     if (actor is null) return Results.Unauthorized();
     if (body.Sid is null || !HelpdeskService.SidRegex().IsMatch(body.Sid) || body.Sid.Length > 184) return Results.BadRequest("Invalid user.");
     var uids = body.Uids ?? [];
-    if (uids.Length is 0 or > 100 || uids.Any(u => !uidPattern.IsMatch(u))) return Results.BadRequest("Invalid session id.");
+    if (uids.Length is 0 or > 100 || uids.Any(u => string.IsNullOrEmpty(u) || !uidPattern.IsMatch(u))) return Results.BadRequest("Invalid session id.");
     var text = HelpdeskService.NormalizeMessage(body.Text);
     if (text is null) return Results.BadRequest("A message is required.");
     var why = HelpdeskService.NormalizeReason(body.Reason);
@@ -674,7 +681,34 @@ hd.MapPost("/message", async (HttpContext http, HelpdeskMessageRequest body, Hel
 }).RequireCap(Cap.Act);
 
 // Health checks for the status page; technical details are for helpdesk eyes only.
-// What SSS runs with and where each value comes from (secrets masked). Read only: the files are edited on the server.
+// Effective settings are masked. Editing requires an explicit admin group.
+hd.MapGet("/geo/status", (OfflineCity db) => Results.Ok(new { path = Path.Combine(dataDir, "geo", "city.mmdb"), database = db.Status, db.FileFound, db.DatabaseType, db.BuiltUtc, db.Lookups, db.Hits })).RequireCap(Cap.Admin);
+hd.MapGet("/config/editor", () => string.IsNullOrWhiteSpace(options.Roles.AdminGroup)
+    ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Ok(configEditor.State())).RequireCap(Cap.Admin);
+hd.MapPost("/config/{action}", (string action, ConfigEdit edit, HttpContext http, AuditLog log) =>
+{
+    var actor = ResolveUser(http, options);
+    if (actor == null || string.IsNullOrWhiteSpace(options.Roles.AdminGroup)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (action is not ("validate" or "save" or "restore" or "activate")) return Results.NotFound();
+    var reason = edit.Reason?.Trim();
+    if (reason?.Length > 256 || reason?.Any(char.IsControl) == true || (action != "validate" && options.Helpdesk.ReasonRequired && string.IsNullOrEmpty(reason)))
+        return Results.BadRequest(new { error = "reason" });
+    try
+    {
+        var file = configEditor.Apply(action, edit);
+        log.Write(new AuditEntry("config:" + action, actor, null, "success", RemoteIp(http), actor, reason,
+            file + (action is "save" or "validate" ? " " + string.Join(",", edit.Changes!.Keys) : "")));
+        if (action == "activate") http.Response.OnCompleted(() => { app.Lifetime.StopApplication(); return Task.CompletedTask; });
+        return Results.Ok(new { file });
+    }
+    catch (Exception ex) when (ex is EditFailure or IOException or UnauthorizedAccessException or JsonException or InvalidOperationException
+        or FormatException or System.Security.Cryptography.CryptographicException or ArgumentException)
+    {
+        log.Write(new AuditEntry("config:" + action, actor, null, "failed", RemoteIp(http), actor, reason));
+        return Results.BadRequest(new { error = ex is EditFailure ? ex.Message : ex is IOException or UnauthorizedAccessException ? "readonly" : "invalid" });
+    }
+}).RequireCap(Cap.Admin).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024));
+
 hd.MapGet("/config", (IConfigurationRoot root) => Results.Ok(EffectiveConfig.Build(options, root))).RequireCap(Cap.Admin);
 // Environment tab: Workspace app versions and locations of all live sessions (counts only).
 // Insights: what is conspicuous right now, the logon time of each delivery group and a short history of one user (counts and times only).
@@ -691,7 +725,7 @@ hd.MapGet("/insights/map", async (HttpContext http, string? period, bool? fresh,
     Viewed(http, desk, "map", period == "live" ? null : period);
     var map = await svc.MapAsync(period, fresh == true, ct);
     if (!options.Privacy.UserNamesOnMap) map = Mask.Of(map);
-    return Results.Ok(access.Has(http, Cap.Admin) ? map : map with { Unnamed = null });   // network addresses only for those who configure SSS
+    return Results.Ok(access.Has(http, Cap.Admin) ? map : map with { Unnamed = null, Points = map.Points.Select(p => p with { ReportedCity = null, ReportedCountry = null }).ToList() });   // network addresses only for those who configure SSS
 }).RequireCap(Cap.View);
 hd.MapGet("/users/places", async (HttpContext http, string? sid, LocationService svc, HelpdeskService desk, CancellationToken ct) =>
 {
@@ -700,19 +734,44 @@ hd.MapGet("/users/places", async (HttpContext http, string? sid, LocationService
     Viewed(http, desk, "user-places", targetSid: sid);
     return await svc.UserAsync(sid, ct) is { } p ? Results.Ok(p) : Results.NotFound();
 }).RequireCap(Cap.View);
-hd.MapGet("/reports", (HttpContext http, ReportService svc, HelpdeskService desk) =>
+hd.MapGet("/reports", (HttpContext http, ReportService svc, HelpdeskService desk, int? page, string? number, string? sort) =>
 {
     if (!svc.Enabled) return Results.NotFound();
+    if (page is < 1 or > 1000000 || number is { Length: > 8 } || number?.Any(c => !char.IsAsciiHexDigit(c)) == true ||
+        sort is not (null or "new" or "old" or "category")) return Results.BadRequest();
     Viewed(http, desk, "reports");
-    return Results.Ok(svc.List());
+    var all = svc.List();
+    static object Row(ProblemReport r) => new { r.Id, r.At, r.User, r.Sid, r.Category, r.Text, r.Facts, r.Server, r.DoneAt, r.DoneBy, r.Queued };
+    // Preserve the array response for clients that predate pagination.
+    if (page is null) return Results.Ok(all.Take(Math.Max(200, all.Count(r => r.DoneAt is null))).Select(Row));
+    const int size = 25;
+    var matches = all.Where(r => r.Id.StartsWith(number ?? "", StringComparison.OrdinalIgnoreCase)).ToList();
+    var ordered = matches.OrderBy(r => r.DoneAt is not null);
+    var rows = sort switch
+    {
+        "old" => ordered.ThenBy(r => r.At),
+        "category" => ordered.ThenBy(r => r.Category),
+        _ => ordered
+    };
+    var pages = Math.Max(1, (matches.Count + size - 1) / size);
+    var current = Math.Min(page.Value, pages);
+    return Results.Ok(new { open = all.Count(r => r.DoneAt is null), total = matches.Count, pages, page = current,
+        items = rows.Skip((current - 1) * size).Take(size).Select(Row) });
 }).RequireCap(Cap.View);
-hd.MapPost("/reports/{id}/done", (HttpContext http, string id, ReportService svc) =>
-    ResolveUser(http, options) is not { } actor ? Results.Unauthorized() : svc.Enabled && svc.Close(id, actor, RemoteIp(http)) ? Results.Ok() : Results.NotFound()).RequireCap(Cap.Act);
+hd.MapPost("/reports/{id}/done", (HttpContext http, string id, CloseReportRequest? body, ReportService svc) =>
+{
+    if (ResolveUser(http, options) is not { } actor) return Results.Unauthorized();
+    if (!svc.Enabled) return Results.NotFound();
+    var reason = HelpdeskService.NormalizeReason(body?.Reason);
+    if (options.Helpdesk.ReasonRequired && reason is null) return Results.BadRequest("A reason is required.");
+    return svc.Close(id, actor, RemoteIp(http), reason) ? Results.Ok() : Results.NotFound();
+}).RequireCap(Cap.Act);
 hd.MapGet("/insights/more", async (HttpContext http, InsightsService svc, HelpdeskService desk, AuditReader reader, HelpdeskAccess access, CancellationToken ct) =>
 {
     Viewed(http, desk, "insights");
     var more = await svc.MoreAsync(ct);
-    if (!options.Privacy.UserNamesInInsights) more = Mask.Of(more);
+    // Keep the named audit trail in the audit area when Insights is masked, including free-text reasons.
+    if (!options.Privacy.UserNamesInInsights) return Results.Ok(Mask.Of(more));
     if (!access.Has(http, Cap.Audit)) return Results.Ok(more);
     // administrative actions of the last 7 days (only for the auditor: the audit trail names people)
     var now = TimeProvider.System.GetUtcNow();
@@ -753,16 +812,16 @@ hd.MapGet("/users/summary", async (HttpContext http, string? sid, int? days, Ins
 
 hd.MapGet("/environment", async (bool? fresh, EnvironmentService svc, CancellationToken ct) => Results.Ok(await svc.GetAsync(ct, fresh == true))).RequireCap(Cap.Admin);
 hd.MapGet("/instances", (InstanceRegistry registry) => Results.Ok(registry.View())).RequireCap(Cap.Admin);
-hd.MapGet("/status", async (StatusService svc, CancellationToken ct) => Results.Ok(await svc.RunAsync(ct))).RequireCap(Cap.Admin);
+hd.MapGet("/status", async (StatusService svc, RetentionService retention, OfflineCity db, CancellationToken ct) => Results.Ok((await svc.RunAsync(ct)).Concat(retention.Checks).Append(db.Check()))).RequireCap(Cap.Admin);
 
 hd.MapPost("/logoff", async (HttpContext http, HelpdeskLogoffRequest body, HelpdeskService svc, CancellationToken ct) =>
 {
     var actor = ResolveUser(http, options);
     if (actor is null) return Results.Unauthorized();
     if (body.Sid is null || !HelpdeskService.SidRegex().IsMatch(body.Sid) || body.Sid.Length > 184) return Results.BadRequest("Invalid user.");
-    if (!Enum.TryParse<LogoffScope>(body.Scope, ignoreCase: true, out var scope)) return Results.BadRequest("Invalid scope.");
+    if (!Enum.TryParse<LogoffScope>(body.Scope, ignoreCase: true, out var scope) || !Enum.IsDefined(scope)) return Results.BadRequest("Invalid scope.");
     var uids = body.Uids ?? [];
-    if (uids.Length > 100 || uids.Any(u => !uidPattern.IsMatch(u))) return Results.BadRequest("Invalid session id.");
+    if ((scope == LogoffScope.Selected && uids.Length == 0) || uids.Length > 100 || uids.Any(u => string.IsNullOrEmpty(u) || !uidPattern.IsMatch(u))) return Results.BadRequest("Invalid session id.");
     var reason = HelpdeskService.NormalizeReason(body.Reason);
     if (options.Helpdesk.ReasonRequired && reason is null) return Results.BadRequest("A reason is required.");
     return Results.Ok(await svc.LogoffAsync(actor, body.Sid, scope, uids, reason, RemoteIp(http), ct));
@@ -853,7 +912,7 @@ app.Run();
 // ---------------------------------------------------------------------------------------------
 static string? RemoteIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString();
 
-/// <summary>The only place that decides who the caller is. Never reads identity from request parameters.</summary>
+// The only place that decides who the caller is. Never reads identity from request parameters.
 static UserIdentity? ResolveUser(HttpContext http, SssOptions o)
 {
     if (o.Auth.Mode.Equals("Dev", StringComparison.OrdinalIgnoreCase))
@@ -863,7 +922,7 @@ static UserIdentity? ResolveUser(HttpContext http, SssOptions o)
         : null;
 }
 
-/// <summary>Fixed one-minute window per user SID (falls back to the client IP).</summary>
+// Fixed one-minute window per user SID (falls back to the client IP).
 static RateLimitPartition<string> PerUserPerMinute(HttpContext http, SssOptions o, int permits) =>
     RateLimitPartition.GetFixedWindowLimiter(
         ResolveUser(http, o)?.Sid ?? http.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
@@ -872,6 +931,7 @@ static RateLimitPartition<string> PerUserPerMinute(HttpContext http, SssOptions 
 /// <summary>Body of <c>POST api/reports</c>. Uid: the session the problem is about, or null.</summary>
 public sealed record ReportRequest(string? Uid, string? Category, string? Text);
 
+public sealed record CloseReportRequest(string? Reason);
 public sealed record EndProcessRequest(bool? Force);
 public sealed record HelpdeskEndProcessRequest(string? Sid, bool? Force, string? Reason);
 /// <summary>Body of <c>POST api/helpdesk/message</c>.</summary>

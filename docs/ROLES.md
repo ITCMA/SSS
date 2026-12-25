@@ -12,6 +12,8 @@ Everybody who can sign in sees and logs off **their own** sessions. On top of th
 | Auditor | `Sss:Roles:AuditorGroup` | read, evaluate and export the [audit trail](AUDIT.md) and check its integrity. Nothing else. |
 | Admin | `Sss:Roles:AdminGroup` | the **Status** tab (health checks, Delivery Controllers, audit destinations, list of SSS servers, effective configuration) and the **Environment** tab ([client versions and locations](ENVIRONMENT.md)). |
 
+Only the explicitly configured Admin group can use the [configuration editor](CONFIGURATION.md). Direct save, restore and restart also require setup with `-ConfigEditor`. Legacy Status access without an Admin group remains read-only.
+
 ```json
 "Roles": {
   "Level1Group": "CORP\\SSS-Helpdesk-L1",
@@ -30,6 +32,8 @@ Everybody who can sign in sees and logs off **their own** sessions. On top of th
 ## Ticket number or reason (optional, can be made mandatory)
 
 The field at the top of the user view takes a ticket number or any other reason; whatever is entered is written into the audit trail. By default it is **optional**. With `Sss:Helpdesk:ReasonRequired` = `true` every helpdesk action that changes something or reads processes or profiles needs a **ticket number or reason**: log off, message, process list, profile, end process. SSS does not check the content (any text up to 200 characters), it only makes sure that there is one and writes it into the audit trail. The helpdesk enters it once in the field at the top of the user view. Searching and looking at sessions does not need one. Switch the option off again to make it optional.
+
+When level 2 or higher closes a report, a separate dialog asks for the ticket number or reason. The same `ReasonRequired` setting applies. The audit event `problem-report:done` includes the reason.
 
 ## Notice on bulk actions
 

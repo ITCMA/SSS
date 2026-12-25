@@ -483,3 +483,68 @@ public class ShadowLevelTests : IClassFixture<Level2NoShadowFactory>
         Assert.Equal(HttpStatusCode.Forbidden, (await _c.PostJson($"/api/helpdesk/sessions/2001/shadow?sid={MockSessionProvider.OtherSid}&reason=r", new { })).StatusCode);
     }
 }
+
+[Collection("Api")]
+public class MaintenanceApiTests
+{
+    private sealed class CombinedFactory() : SssFactory(false, "L3,Auditor");
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Audit_details_are_only_shown_in_named_insights(bool named)
+    {
+        using var root = new CombinedFactory();
+        using var app = root.WithWebHostBuilder(b => b.UseSetting("Sss:Privacy:UserNamesInInsights", named.ToString()));
+        using var client = app.CreateClient();
+        var r = await client.PostJson("/api/helpdesk/logoff", new { sid = MockSessionProvider.OtherSid, scope = "selected", uids = new[] { "2002" }, reason = "private-ticket" });
+        r.EnsureSuccessStatusCode();
+        var json = await client.GetStringAsync("/api/helpdesk/insights/more");
+        Assert.Equal(named, json.Contains("private-ticket"));
+        Assert.Contains("private-ticket", await client.GetStringAsync("/api/audit"));
+    }
+
+    [Theory]
+    [InlineData("message")]
+    [InlineData("logoff")]
+    public async Task Invalid_list_entries_return_bad_request(string action)
+    {
+        using var app = new HelpdeskOnFactory();
+        using var client = app.NewClient();
+        foreach (var uids in new string?[][] { ["2002", null], [""], [] })
+        {
+            var r = await client.PostJson("/api/helpdesk/" + action, new { sid = MockSessionProvider.OtherSid, scope = "selected", uids, reason = "test", text = "hello" });
+            Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task Helpdesk_can_find_the_oldest_report_and_must_give_a_reason_to_close_it()
+    {
+        using var root = new HelpdeskOnFactory();
+        var dir = Path.Combine(root.AuditDir, "reports");
+        using var app = root.WithWebHostBuilder(b => b.UseSetting("Sss:Reports:Enabled", "true").UseSetting("Sss:Reports:Directory", dir));
+        using var client = app.CreateClient();
+        var created = await (await client.PostJson("/api/reports", new { category = "slow" })).Json();
+        var number = created.GetProperty("number").GetString();
+        const string url = "/api/helpdesk/reports";
+        var first = (await (await client.GetAsync(url)).Json())[0];
+        var id = first.GetProperty("id").GetString()!;
+        Assert.Equal(id[..8], number);
+        var sample = JsonSerializer.Deserialize<ProblemReport>(first, JsonSerializerOptions.Web)!;
+        for (var i = 1; i <= 201; i++)
+        {
+            var item = sample with { Id = Guid.NewGuid().ToString("N"), At = sample.At.AddSeconds(i) };
+            File.WriteAllText(Path.Combine(dir, item.Id + ".json"), JsonSerializer.Serialize(item, JsonSerializerOptions.Web));
+        }
+        var last = await (await client.GetAsync(url + "?page=9")).Json();
+        Assert.Equal(202, last.GetProperty("open").GetInt32());
+        Assert.Equal(id, last.GetProperty("items")[1].GetProperty("id").GetString());
+        var search = await (await client.GetAsync(url + "?page=1&number=" + number)).Json();
+        Assert.Equal(1, search.GetProperty("total").GetInt32());
+        var close = $"{url}/{id}/done";
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostJson(close, new { reason = "  " })).StatusCode);
+        (await client.PostJson(close, new { reason = "ticket-123" })).EnsureSuccessStatusCode();
+        Assert.Contains("ticket-123", string.Concat(Directory.GetFiles(root.AuditDir, "*.jsonl").Select(File.ReadAllText)));
+    }
+}

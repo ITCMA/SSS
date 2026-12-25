@@ -29,7 +29,7 @@ SSS has no configuration GUI on purpose: a web page that writes its own configur
 | **Examples** in `docs\examples` | complete starting points: `sss.config.single-server.json`, `sss.config.enterprise.json` (roles, discovery, balancing, audit destinations, metrics), `sss.config.multi-server.json` (server list, shared key ring) and `sss.local.example.json` (settings of one server only). Copy one, replace the names. |
 | **Schema** `docs\sss.config.schema.json` | describes every setting with type, default, allowed values and description. In Visual Studio Code add `"$schema": "<path>/sss.config.schema.json"` as the first key (the examples do) and you get completion, the description of each setting and a warning for an unknown or wrongly typed key. The file is generated from the program and checked by the tests, so it always matches the version. |
 | **`Test-SssConfig.ps1`** | checks a configuration without starting SSS: the errors that would stop it, and warnings (for example no auditor group, HTTP-only Monitor, several servers without a shared key ring, unknown keys). `.\Test-SssConfig.ps1` checks what is installed, `.\Test-SssConfig.ps1 -Path .\new.json` checks a file before you copy it to a server. Exit code 0 = no errors. `install.ps1` runs the same check after every install and update. |
-| **Status tab, "Effective configuration"** (Admin) | every setting SSS runs with, and where the value comes from: `sss.config.json`, `sss.local.json`, an environment variable or the default. Read only, secrets masked. The quickest way to see why one server behaves differently from another. |
+| **Status tab, "Effective configuration"** (Admin) | every setting SSS runs with, and where the value comes from: `sss.config.json`, `sss.local.json`, an environment variable or the default. Editor for selected settings, secrets masked. The quickest way to see why one server behaves differently from another. |
 
 `install.ps1 -Interactive` also asks for the auditor and admin groups, a central audit folder and controller discovery and writes them into the first `sss.config.json` (the same as `-AuditorGroup`, `-AdminGroup`, `-AuditShare`, `-Discovery`).
 
@@ -62,7 +62,7 @@ SSS has no configuration GUI on purpose: a web page that writes its own configur
 | Key | Default | Meaning |
 |---|---|---|
 | `Group` | `""` | AD group (`DOMAIN\Group`) whose members have all helpdesk rights (level 3: find users, see and log off their sessions, send messages, processes, profile, expert view, status). Kept for existing installations; finer levels are in `Sss:Roles`. Resolved to a SID at startup; if it cannot be resolved the group grants nothing. |
-| `ReasonRequired` | `false` | When `true`, require a ticket number or reason (any text, not checked) for every helpdesk log-off, message, process list, profile and end-process; it is written to the audit trail. See [Roles](ROLES.md#ticket-number-or-reason-optional-can-be-made-mandatory). |
+| `ReasonRequired` | `false` | When `true`, require a ticket number or reason (any text, not checked) for every helpdesk log-off, message, process list, profile, process termination and report closure; it is written to the audit trail. See [Roles](ROLES.md#ticket-number-or-reason-optional-can-be-made-mandatory). |
 | `BulkAlertThreshold` | `5` | A helpdesk request that logs off this many sessions or more also writes the event `alert:bulk-logoff`. 0 = off. |
 | `MaxSessions` | `1000` | Upper limit of the farm-wide session overview. |
 | `MessageTitle` | `IT Helpdesk` | Title of messages sent to a session. |
@@ -174,7 +174,11 @@ By default the helpdesk sees everything. Each option makes it stricter; which on
 }
 ```
 
-Changes apply after a restart of the app pool. Stricter settings also remove what the trend has kept, a few minutes after the start; relaxed ones read it back as far as the Monitor still has it. The session list, the helpdesk search, a user's page, problem reports and the audit trail always work with names. Related: `Sss:Environment:LocationHistoryDays` (how far back places go, `0` = live only), `Sss:Audit:RetentionDays`, `Sss:Reports:RetentionDays`, `Sss:Trend:RetentionDays`.
+With `UserNamesInInsights: false`, Insights omits audit events from the timeline. Auditors can still read the originals in the audit trail.
+
+SSS checks report and trend retention on startup and hourly while running, even if the feature is disabled or the Monitor is unavailable. **Status** shows the cleanup time in UTC or an error on the responsible server. Demo trends are generated in memory.
+
+Changes apply after a restart of the app pool. Stricter settings also remove what the trend has kept, at the next cleanup; relaxed ones read it back as far as the Monitor still has it. The session list, the helpdesk search, a user's page, problem reports and the audit trail always work with names. Related: `Sss:Environment:LocationHistoryDays` (how far back places go, `0` = live only), `Sss:Audit:RetentionDays`, `Sss:Reports:RetentionDays`, `Sss:Trend:RetentionDays`.
 
 ## Data folder (`Sss:DataDirectory`)
 
@@ -196,6 +200,9 @@ See [Server list and configuration](MULTI-SERVER.md#server-list-and-configuratio
 | Key | Default | Meaning |
 |---|---|---|
 | `Locations` | `[]` | Your sites: a list of `{ "Name": "...", "Networks": [ "10.20.0.0/16", ... ] }`. The Environment tab counts sessions per location; the most specific network wins. Three more keys put a network on the [map](MAP.md): `Country` (English name or two-letter code), `City`, and `Kind` (`Office`, `Home`, `Vpn` or `Other`), shown with the last places of a user. |
+| `Locations[].Latitude`, `Locations[].Longitude` | – | Optional site coordinates as a pair of numbers in decimal degrees (−90 to 90, −180 to 180). |
+| `OfflineGeoIp` | `false` | Local IP estimates from `geo/city.mmdb` in the data directory. [Installation and limitations](MAP.md). |
+| `PreferOfflineGeoIp` | `false` | With `OfflineGeoIp` enabled, prefer a successful public client IP lookup over the Citrix location. |
 | `LocationHistoryDays` | `30` | How many days back the map and the last places of a user go (0 to 30). 0 = live sessions only. This shows where people were: agree on it with your data protection officer. |
 | `MinClientVersion` | `{}` | Oldest acceptable Workspace app version per platform (`"*"` = every other platform). Older clients are marked in the Environment tab and their users get a hint. Empty = no check. |
 | `HintOutdatedClient` | `true` | Show the user the hint when the own Workspace app is below the minimum. |
@@ -271,3 +278,16 @@ More on multi-server setups: [Several controllers and servers](MULTI-SERVER.md).
 ## Logging
 
 Standard ASP.NET Core logging, configured in `appsettings.json` under `Logging`. The default level is `Warning`; unknown configuration keys, HTTP-only Monitor access and worker problems are logged there. In IIS the output goes to the Windows event log only for startup failures (the ASP.NET Core Module); enable `stdoutLogEnabled` in `web.config` temporarily if you need the full console output.
+
+The Monitor HTTP startup warning remains in standard application logging, Status and configuration checks. It no longer enters the ops stream displayed in Audit or its forwarding destinations. Existing entries are retained.
+
+## Configuration editor in 1.0.5
+
+**Status → Effective configuration** uses the existing `Sss:Roles:AdminGroup`. Legacy helpdesk access without that group stays read-only. Back up the configuration separately before running `.\install.ps1 -Update -ConfigEditor` as administrator. This grants the pool identity modify access to both existing configuration files, including all their contents. Later updates retain permissions. To disable, revert to read access and move the backup folder to protected storage with the pool stopped. For custom `Sss:DataDirectory`, provision its `config-editor` subdirectory for administrators, SYSTEM and the pool identity (modify). Protect the Data Protection key directory.
+
+- CFG01–05 support selected text fields, controller lists (one per line), locations with CIDR and optional coordinate pairs, enumerations, numbers, switches and schema help. Roles, secrets, executable paths and lists from multiple sources stay read-only.
+- CFG06–08 preview active and proposed values. Validate on the server. Saving validates again and updates one existing file per operation, either the current local override in `sss.local.json` or `sss.config.json`. External changes block stale saves. Use manual editing for commented JSON.
+- CFG09–10 keep the previous file in `data\config-editor\previous.bin` protected by ASP.NET Data Protection. Restore checks the revision and swaps the backup. Keep an independent backup for startup failures. Audit includes actor, action, result and optional reason, plus target and field names on successful save. Keep secrets out of reasons.
+- CFG11–12 show pending changes. Restart during a maintenance window. The application stops after confirmation and response. Reload and verify effective settings and `.\Test-SssSetup.ps1 -Redact`. Restart the IIS pool manually if necessary. Repeat per server.
+
+**Download changes as JSON** only saves `sss.changes.json` on your computer. An administrator must back up the target in the installation directory, merge the changed fields under `Sss`, validate with `.\Test-SssConfig.ps1` and recycle the pool. Never replace a complete file with the fragment. Discard only clears unsaved edits.

@@ -29,7 +29,7 @@ SSS hat absichtlich keine Konfigurations-GUI: Eine Webseite, die ihre eigene Kon
 | **Beispiele** in `docs\examples` | vollständige Ausgangspunkte: `sss.config.single-server.json`, `sss.config.enterprise.json` (Rollen, Erkennung, Lastverteilung, Audit-Ziele, Metriken), `sss.config.multi-server.json` (Serverliste, gemeinsamer Schlüsselring) und `sss.local.example.json` (Einstellungen nur eines Servers). Eine kopieren, die Namen ersetzen. |
 | **Schema** `docs\sss.config.schema.json` | beschreibt jede Einstellung mit Typ, Standardwert, erlaubten Werten und Beschreibung. In Visual Studio Code als ersten Schlüssel `"$schema": "<Pfad>/sss.config.schema.json"` eintragen (die Beispiele tun es), dann gibt es Vervollständigung, die Beschreibung jeder Einstellung und eine Warnung bei unbekanntem oder falsch getyptem Schlüssel. Die Datei wird aus dem Programm erzeugt und von den Tests geprüft, passt also immer zur Version. |
 | **`Test-SssConfig.ps1`** | prüft eine Konfiguration, ohne SSS zu starten: die Fehler, die es stoppen würden, und Warnungen (zum Beispiel keine Auditor-Gruppe, Monitor nur per HTTP, mehrere Server ohne gemeinsamen Schlüsselring, unbekannte Schlüssel). `.\Test-SssConfig.ps1` prüft das Installierte, `.\Test-SssConfig.ps1 -Path .\neu.json` eine Datei, bevor du sie auf einen Server kopierst. Exitcode 0 = keine Fehler. `install.ps1` führt dieselbe Prüfung nach jeder Installation und jedem Update aus. |
-| **Status-Reiter, „Wirksame Konfiguration“** (Admin) | jede Einstellung, mit der SSS läuft, und woher der Wert kommt: `sss.config.json`, `sss.local.json`, eine Umgebungsvariable oder der Standard. Nur lesend, Geheimnisse maskiert. Der schnellste Weg zu sehen, warum sich ein Server anders verhält als ein anderer. |
+| **Status-Reiter, „Wirksame Konfiguration“** (Admin) | jede Einstellung, mit der SSS läuft, und woher der Wert kommt: `sss.config.json`, `sss.local.json`, eine Umgebungsvariable oder der Standard. Editor für ausgewählte Einstellungen, Geheimnisse maskiert. Der schnellste Weg zu sehen, warum sich ein Server anders verhält als ein anderer. |
 
 `install.ps1 -Interactive` fragt außerdem nach Auditor- und Admin-Gruppe, einem zentralen Audit-Ordner und der Controller-Erkennung und schreibt sie in die erste `sss.config.json` (dasselbe wie `-AuditorGroup`, `-AdminGroup`, `-AuditShare`, `-Discovery`).
 
@@ -62,7 +62,7 @@ SSS hat absichtlich keine Konfigurations-GUI: Eine Webseite, die ihre eigene Kon
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|
 | `Group` | `""` | AD-Gruppe (`DOMÄNE\Gruppe`), deren Mitglieder alle Helpdesk-Rechte haben (Stufe 3: Benutzer suchen, Sitzungen sehen und abmelden, Nachrichten senden, Prozesse, Profil, Expertenansicht, Status). Bleibt für bestehende Installationen; feinere Stufen stehen in `Sss:Roles`. Wird beim Start in eine SID aufgelöst; gelingt das nicht, gibt die Gruppe nichts frei. |
-| `ReasonRequired` | `false` | Mit `true` für jedes Abmelden, jede Nachricht, Prozessliste, jedes Profil und Prozess-Beenden durch das Helpdesk eine Ticketnummer oder einen Grund verlangen (beliebiger Text, wird nicht geprüft); er steht im Audit-Protokoll. Siehe [Rollen](ROLES.de.md#ticketnummer-oder-grund-optional-auf-wunsch-pflicht). |
+| `ReasonRequired` | `false` | Mit `true` für jedes Abmelden, jede Nachricht, Prozessliste, jedes Profil, Prozess-Beenden und Abschließen einer Problemmeldung durch den Helpdesk eine Ticketnummer oder einen Grund verlangen (beliebiger Text, wird nicht geprüft); er steht im Audit-Protokoll. Siehe [Rollen](ROLES.de.md#ticketnummer-oder-grund-optional-auf-wunsch-pflicht). |
 | `BulkAlertThreshold` | `5` | Eine Helpdesk-Anfrage, die so viele Sitzungen oder mehr abmeldet, schreibt zusätzlich das Ereignis `alert:bulk-logoff`. 0 = aus. |
 | `MaxSessions` | `1000` | Obergrenze der farmweiten Sitzungsübersicht. |
 | `MessageTitle` | `IT Helpdesk` | Titel der Nachrichten, die an eine Sitzung gesendet werden. |
@@ -174,7 +174,11 @@ Standardmäßig sieht der Helpdesk alles. Jede Option macht es strenger; welche 
 }
 ```
 
-Änderungen gelten nach einem Neustart des App-Pools. Strengere Werte entfernen auch, was die Tendenz schon gespeichert hat, wenige Minuten nach dem Start; gelockerte lesen es nach, soweit der Monitor es noch hat. Sitzungsliste, Helpdesk-Suche, die Seite eines Benutzers, Problemmeldungen und Audit-Protokoll arbeiten immer mit Namen. Verwandt: `Sss:Environment:LocationHistoryDays` (wie weit Standorte zurückreichen, `0` = nur live), `Sss:Audit:RetentionDays`, `Sss:Reports:RetentionDays`, `Sss:Trend:RetentionDays`.
+Bei `UserNamesInInsights: false` blendet SSS die Audit-Ereignisse aus der Insights-Zeitleiste aus. Auditoren können die Originaleinträge weiterhin im Audit-Protokoll lesen.
+
+SSS prüft die Aufbewahrung von Meldungen und Trenddaten beim Start und danach stündlich, solange die Anwendung läuft. Das gilt auch bei deaktivierter Funktion und ohne Monitor-Verbindung. Der Reiter **Status** zeigt pro zuständigem Server den Zeitpunkt der Bereinigung in UTC oder einen Fehler. Im Demomodus erzeugt SSS die Trenddaten im Speicher.
+
+Änderungen gelten nach einem Neustart des App-Pools. Strengere Werte entfernen auch, was die Tendenz schon gespeichert hat, bei der nächsten Bereinigung; gelockerte lesen es nach, soweit der Monitor es noch hat. Sitzungsliste, Helpdesk-Suche, die Seite eines Benutzers, Problemmeldungen und Audit-Protokoll arbeiten immer mit Namen. Verwandt: `Sss:Environment:LocationHistoryDays` (wie weit Standorte zurückreichen, `0` = nur live), `Sss:Audit:RetentionDays`, `Sss:Reports:RetentionDays`, `Sss:Trend:RetentionDays`.
 
 ## Datenordner (`Sss:DataDirectory`)
 
@@ -196,6 +200,9 @@ Siehe [Serverliste und Konfiguration](MULTI-SERVER.de.md#serverliste-und-konfigu
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|
 | `Locations` | `[]` | Ihre Standorte: eine Liste aus `{ "Name": "...", "Networks": [ "10.20.0.0/16", ... ] }`. Der Reiter Umgebung zählt Sitzungen je Standort; das genaueste Netz gewinnt. Drei weitere Schlüssel bringen ein Netz auf die [Karte](MAP.de.md): `Country` (englischer Name oder zweistelliger Code), `City` und `Kind` (`Office`, `Home`, `Vpn` oder `Other`), angezeigt bei den letzten Standorten eines Benutzers. |
+| `Locations[].Latitude`, `Locations[].Longitude` | – | Optionale Standortkoordinaten als Zahlenpaar in Dezimalgrad (−90 bis 90, −180 bis 180). |
+| `OfflineGeoIp` | `false` | Lokale IP-Schätzung mit `geo/city.mmdb` im Datenordner. [Installation und Grenzen](MAP.de.md). |
+| `PreferOfflineGeoIp` | `false` | Bei aktivem `OfflineGeoIp` einen Treffer der öffentlichen Client-IP vor dem Citrix-Ort verwenden. |
 | `LocationHistoryDays` | `30` | Wie viele Tage Karte und letzte Standorte eines Benutzers zurückreichen (0 bis 30). 0 = nur Live-Sitzungen. Das zeigt, wo Menschen waren: mit dem Datenschutzbeauftragten abstimmen. |
 | `MinClientVersion` | `{}` | Älteste akzeptierte Workspace-App-Version je Plattform (`"*"` = jede andere Plattform). Ältere Clients werden im Reiter Umgebung markiert, ihre Benutzer bekommen einen Hinweis. Leer = keine Prüfung. |
 | `HintOutdatedClient` | `true` | Dem Benutzer den Hinweis zeigen, wenn die eigene Workspace-App unter dem Minimum liegt. |
@@ -271,3 +278,18 @@ Mehr zu Setups mit mehreren Servern: [Mehrere Controller und Server](MULTI-SERVE
 ## Protokollierung
 
 Standard-Protokollierung von ASP.NET Core, konfiguriert in `appsettings.json` unter `Logging`. Die Standardstufe ist `Warning`; unbekannte Konfigurationsschlüssel, HTTP-Zugriff auf den Monitor und Worker-Probleme werden dort protokolliert. Im IIS landet die Ausgabe nur bei Startfehlern im Windows-Ereignisprotokoll (ASP.NET Core Module); für die volle Konsolenausgabe `stdoutLogEnabled` in `web.config` vorübergehend aktivieren.
+
+Die HTTP-Warnung beim Start bleibt im Anwendungsprotokoll, im Status und in den Prüfskripten sichtbar. Sie wird nicht mehr in den Ops-Stream der Audit-Ansicht und damit auch nicht an dessen Ziele weitergeleitet. Bestehende Einträge bleiben erhalten.
+
+## Konfigurationseditor in 1.0.5
+
+**Status → Wirksame Konfiguration** verwendet die bestehende Gruppe `Sss:Roles:AdminGroup`. Ohne diese Gruppe bleibt der bisherige Helpdesk-Zugriff lesend. Keine zusätzliche Rolle anlegen.
+
+1. Vor dem Update die Konfigurationsdateien separat sichern. Aus dem entpackten Paket als Administrator `.\install.ps1 -Update -ConfigEditor` ausführen. Pfad, Site und Pool bei abweichender Installation mit angeben. Der Schalter gibt der Pool-Identität Änderungsrechte auf die vorhandenen Dateien `sss.config.json` und `sss.local.json`. Damit kann der Dienst technisch den gesamten Dateiinhalt ändern. Nur auf entsprechend geschützten Servern aktivieren. Vorhandene Rechte bleiben bei späteren Updates erhalten. Zum Abschalten die Rechte auf Lesen zurücksetzen und das Sicherungsverzeichnis bei gestopptem Pool gesichert verschieben.
+2. Standardverzeichnis für die geschützte Sicherung ist `data\config-editor`. Bei eigenem `Sss:DataDirectory` dort diesen Unterordner für Administratoren, SYSTEM und Pool-Identität einrichten. Die Pool-Identität benötigt Änderungsrechte. Schlüssel unter `data\keys` bzw. im konfigurierten Schlüsselverzeichnis schützen.
+3. **CFG01–05** unterstützen Text (z. B. MessageTitle), Listen mit einem Wert pro Zeile (Controllers), Standorte mit Netzen und optionalem Koordinatenpaar, Auswahlfelder, Zahlen und Schalter. Das Fragezeichen zeigt die englische Schemahilfe. Rollen, Geheimnisse, Programmpfade und Listen mit mehreren Quellen sind unter anderem schreibgeschützt.
+4. **CFG06–08** zeigen aktive und neue Werte und die Zieldatei. **Prüfen** validiert auf dem Server. **Auf Server speichern** prüft erneut. Änderungen einer vorhandenen lokalen Überschreibung gehen in `sss.local.json`, sonst in `sss.config.json` im Installationsordner. Pro Vorgang nur eine Datei. Externe Änderungen erfordern eine erneute Prüfung. Für JSON mit Kommentaren den manuellen Weg nutzen.
+5. **CFG09–10** sichern beim Schreiben die vorherige Datei mit ASP.NET Data Protection in `previous.bin`. Wiederherstellen prüft den Dateistand und ersetzt die Sicherung durch den gerade abgelösten Stand. Eine externe Sicherung für Startfehler behalten. Das Audit erfasst Aktion, Benutzer, Ergebnis und ggf. Begründung, bei erfolgreichem Speichern auch Datei und Feldnamen. Keine Geheimnisse in die Begründung schreiben.
+6. **CFG11–12** zeigen einen ausstehenden Neustart. Speichern allein ändert den laufenden Prozess nicht. **Anwendung neu starten** beendet SSS nach Bestätigung und Antwort kontrolliert. Für kurze Unterbrechung ein Wartungsfenster wählen. Seite neu laden und aktive Werte sowie `.\Test-SssSetup.ps1 -Redact` kontrollieren. Falls IIS die Anwendung nicht erneut startet, den Pool manuell neu starten. In einer Farm jeden Server separat prüfen. Es gibt keine automatische Verteilung.
+
+**Änderungen als JSON herunterladen** erzeugt nur das Fragment `sss.changes.json`. Der Download ändert nichts am Server. Als Administrator die vollständige Zieldatei sichern, Felder im Abschnitt `Sss` zusammenführen, vollständige Konfiguration mit `.\Test-SssConfig.ps1` prüfen und den Pool neu starten. Niemals die gesamte Datei durch das Fragment ersetzen. **Entwurf verwerfen** löscht nur ungespeicherte Eingaben.

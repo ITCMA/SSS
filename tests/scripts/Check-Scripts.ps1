@@ -20,6 +20,16 @@ function Parse($path) {
 
 Write-Host "PowerShell $($PSVersionTable.PSVersion) on $([System.Environment]::OSVersion.Platform)"
 
+Check 'retention shows its store without exposing unrelated labels' {
+    $ast = Parse (Join-Path $root 'scripts/Test-SssSetup.ps1')
+    $def = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-StatusName' }, $true)
+    Invoke-Expression $def.Extent.Text
+    foreach ($store in 'Reports', 'Trend') {
+        Assert ((Get-StatusName ([pscustomobject]@{id='retention';label=$store})) -eq "retention ($store)") 'missing retention label'
+    }
+    Assert ((Get-StatusName ([pscustomobject]@{id='controller';label='example'})) -eq 'controller') 'unexpected label'
+}
+
 Check 'all scripts parse' {
     foreach ($f in Get-ChildItem (Join-Path $root 'scripts'), (Join-Path $root 'src\Sss.Web\Citrix') -Filter *.ps1) { [void](Parse $f.FullName) }
 }

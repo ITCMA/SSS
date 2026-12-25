@@ -79,6 +79,22 @@ public sealed class TrendTests : IDisposable
     }
 
     [Fact]
+    public async Task Retention_removes_names_with_collection_disabled_and_no_monitor()
+    {
+        var m = new Fake();
+        Fill(m, 3);
+        var clock = new Clock(Now);
+        Assert.True(await Service(m, clock).ReadNextDayAsync(default));
+        string Text() => string.Concat(Directory.GetFiles(Path.Combine(_dir, "trend")).Select(File.ReadAllText));
+        Assert.Contains("user9", Text());
+        var settings = new SssOptions { Trend = new() { Enabled = false }, Privacy = new() { UserNamesInTrend = false } };
+        var disabled = new TrendService(settings, null, null, _dir, clock, NullLogger<TrendService>.Instance);
+        Assert.True(disabled.OwnsRetention);
+        disabled.Clean();
+        Assert.DoesNotContain("user9", Text());
+    }
+
+    [Fact]
     public async Task Nothing_shows_when_the_owner_of_a_personal_pc_worked()
     {
         var m = new Fake();

@@ -204,6 +204,62 @@ public sealed class NotifyTests : IDisposable
         Assert.Equal(2, s.List().Count);
         clock.Now = clock.Now.AddDays(15);
         Assert.Empty(s.List());
-        Assert.Empty(Directory.GetFiles(Path.Combine(_dir, "reports")));
+        var onlyFile = Assert.Single(Directory.GetFiles(Path.Combine(_dir, "reports")));
+        Assert.Equal(".reports.lock", Path.GetFileName(onlyFile));
+        Assert.Equal(0, new FileInfo(onlyFile).Length);
+    }
+
+    [Fact]
+    public async Task Shared_directory_serializes_limits_and_close_across_workers()
+    {
+        var config = new ReportOptions { Enabled = true, MaxPerUserPerDay = 1 };
+        var first = Reports(config).Service;
+        var second = Reports(config).Service;
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() =>
+            (i % 2 == 0 ? first : second).CreateAsync(Me, null, "app", null, null, default))));
+        var id = Assert.Single(results.OfType<ProblemReport>()).Id;
+        await Task.WhenAll(Task.Run(() => first.Close(id, Helper, null)), Task.Run(() => second.Close(id, Helper, null)));
+        Assert.NotNull(Assert.Single(first.List()).DoneAt);
+        Assert.Single(Directory.GetFiles(Path.Combine(_dir, "audit"), "*.jsonl").SelectMany(File.ReadLines), l => l.Contains("problem-report:done"));
+    }
+
+    [Fact]
+    public async Task Cleanup_runs_with_reports_disabled_and_without_a_reader()
+    {
+        var config = new ReportOptions { Enabled = true, RetentionDays = 1 };
+        var (s, _, clock) = Reports(config);
+        await s.CreateAsync(Me, null, "app", null, null, default);
+        config.Enabled = false;
+        clock.Now = clock.Now.AddDays(2);
+        var trend = new TrendService(new SssOptions(), null, null, _dir, clock, NullLogger<TrendService>.Instance);
+        var worker = new RetentionService(s, trend, clock, NullLogger<RetentionService>.Instance);
+        worker.Sweep();
+        Assert.Empty(Directory.GetFiles(Path.Combine(_dir, "reports"), "*.json"));
+        Assert.All(worker.Checks, c => Assert.True(c.Ok));
+    }
+
+    [Fact]
+    public async Task Pending_delivery_survives_restart_and_retries_only_the_failed_destination()
+    {
+        var (_, sessions, clock) = Reports();
+        var o = new SssOptions { Reports = new() { Enabled = true }, Notify = To(new() { Url = "https://a.demo.local/x" }, new() { Url = "https://b.demo.local/x" }) };
+        ReportService Worker(Hook h) => new(o, sessions, Make(o.Notify, h), new AuditLog(Path.Combine(_dir, "audit"), clock), clock, _dir, NullLogger<ReportService>.Instance);
+        var initial = new Hook(HttpStatusCode.OK, HttpStatusCode.BadGateway);
+        var first = Worker(initial);
+        var r = await first.CreateAsync(Me, null, "slow", "test", null, default);
+        Assert.Empty(initial.Seen);
+        await first.DeliverAsync(default);
+        Assert.Single(Assert.Single(first.List()).Pending!);
+        Assert.True(first.Close(r!.Id, Helper, null));
+        var after = new Hook(HttpStatusCode.OK);
+        var restarted = Worker(after);
+        await restarted.DeliverAsync(default);
+        await restarted.DeliverAsync(default);
+        var sent = Assert.Single(after.Seen);
+        Assert.Equal("b.demo.local", sent.Host);
+        Assert.Contains(r.Id[..8], sent.Body);
+        var saved = Assert.Single(restarted.List());
+        Assert.False(saved.Queued);
+        Assert.Equal(Helper.Name, saved.DoneBy);
     }
 }

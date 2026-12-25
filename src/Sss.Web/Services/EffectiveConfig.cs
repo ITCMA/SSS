@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Sss.Web.Services;
 
 /// <summary>One setting SSS runs with: its path below "Sss", the value, and where the value comes from.</summary>
-public sealed record ConfigRow(string Path, string Value, string Source, bool Explicit);
+public sealed record ConfigRow(string Path, string Value, string Source, bool Explicit, string? Editor = null);
 
 /// <summary>The configuration SSS is really running with (read only): every option with its effective value and the file or variable that
 /// set it, or "default". Values of secrets (community strings, tokens, passwords) are masked. Meant for finding out why a server behaves
@@ -41,17 +41,19 @@ public static partial class EffectiveConfig
                 foreach (var (k, v) in dict.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)) Add(rows, $"{full}:{k}", full.Contains("Headers", StringComparison.OrdinalIgnoreCase) ? "token" : k, v, root);   // header values may carry keys: masked
             }
             else if (value is string[] list) Add(rows, full, p.Name, string.Join(", ", list), root, listIndexed: true);
-            else Add(rows, full, p.Name, value is bool b ? (b ? "true" : "false") : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "", root);
+            else Add(rows, full, p.Name, value is bool b ? (b ? "true" : "false") : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "", root,
+                editor: type == typeof(bool) ? "boolean" : type == typeof(int) ? "integer" : type == typeof(double) ? "number" : null);
         }
     }
 
-    private static void Add(List<ConfigRow> rows, string path, string name, string value, IConfigurationRoot root, bool listIndexed = false)
+    private static void Add(List<ConfigRow> rows, string path, string name, string value, IConfigurationRoot root, bool listIndexed = false, string? editor = null)
     {
         var key = "Sss:" + path;
         var source = SourceOf(root, listIndexed ? key + ":0" : key) ?? (listIndexed ? SourceOf(root, key) : null);
         // the shipped defaults (appsettings.json) are listed under their own name but do not count as "changed"
         if (value.Length > 0 && name == "Url" && (path.Contains("Sinks:Http", StringComparison.OrdinalIgnoreCase) || path.Contains("Notify:Webhooks", StringComparison.OrdinalIgnoreCase))) value = Audit.HttpSink.PublicAddress(value);
-        rows.Add(new ConfigRow(path, value.Length > 0 && SecretName().IsMatch(name) ? "••••••" : value, source ?? "default", source is not null && source != "appsettings.json"));
+        rows.Add(new ConfigRow(path, value.Length > 0 && SecretName().IsMatch(name) ? "••••••" : value, source ?? "default", source is not null && source != "appsettings.json",
+            path.Split(':').Any(part => int.TryParse(part, out _)) || SecretName().IsMatch(name) ? null : editor));
     }
 
     private static string? SourceOf(IConfigurationRoot root, string key)

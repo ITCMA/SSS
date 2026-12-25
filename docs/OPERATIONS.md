@@ -17,6 +17,14 @@ Everything an administrator does after the first installation: update, check, mo
 
 `-Update` copies the new files and keeps `sss.config.json`, the app pool, the permissions and the audit trail. The previous version is kept in `<install folder>.previous`. If the new version does not answer the smoke test, the installer restores the previous version by itself. `-Uninstall` keeps files, configuration and audit logs; delete the folder yourself if you no longer need them.
 
+### Upgrade from 1.0.3 to 1.0.5
+
+1. Verify SHA-256 and extract into a fresh folder. Keep the previous installer and independently back up configuration, keys and data. Upgrade servers sharing a reports folder in the same maintenance window. Avoid mixed versions.
+2. Skip 1.0.4. Run `.\install.ps1 -Update` as administrator from the extracted folder. Supply any custom paths, site and pool parameters. Optionally add `-ConfigEditor` to grant direct write access. Existing permissions persist. See [configuration editor](CONFIGURATION.md).
+3. Run `.\Test-SssConfig.ps1` and `.\Test-SssSetup.ps1 -Redact`. Verify version 1.0.5, broker, Monitor, health probe and `retention (Reports)`. The responsible server also reports `retention (Trend)`. If enabled, verify the local [City database](MAP.md). The package excludes the MMDB.
+4. Check a session, existing reports, roles and audit. If editing is enabled, save a harmless change, activate, restore and verify again. The HTTP warning remains in Status. No new Monitor HTTP startup warnings should appear in Audit.
+5. If problems appear after startup, drain the server. Restore the compatible configuration and install the previous package with `-Update`. Preserve new data and audit logs. Verify before returning to service. Automatic rollback after a failed startup probe only restores application files.
+
 Verify a release before installing: every release has a `.sha256` file next to the zip (`Get-FileHash .\sss-vX.Y.Z-win-x64.zip` must show the same value).
 
 After every install or update run both checks (they read only, change nothing):

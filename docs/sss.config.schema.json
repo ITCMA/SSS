@@ -859,7 +859,7 @@
               "default": ""
             },
             "ReasonRequired": {
-              "description": "Require a ticket number or reason for every helpdesk action that changes something or reads processes or profiles (log-off, message, end process). Free text; the content is not checked, it is written to the audit log. Off by default: the field stays available and is logged when filled in.",
+              "description": "Require a ticket number or reason for every helpdesk action that changes something or reads processes or profiles (log-off, message, end process, close report). Free text; the content is not checked, it is written to the audit log. Off by default: the field stays available and is logged when filled in.",
               "type": "boolean",
               "default": false
             },
@@ -967,12 +967,30 @@
           "description": "The Environment view (client versions, locations) and the outdated-client hint.",
           "type": "object",
           "properties": {
+            "OfflineGeoIp": {
+              "description": "Use the local geo/city.mmdb in the data folder for public client addresses when a city is missing. No external requests.",
+              "type": "boolean",
+              "default": false
+            },
+            "PreferOfflineGeoIp": {
+              "description": "Prefer a successful offline public IP estimate over the city reported by Citrix. Requires OfflineGeoIp.",
+              "type": "boolean",
+              "default": false
+            },
             "Locations": {
               "description": "Your sites or offices, each with the networks (CIDR or single address) its clients connect from.",
               "type": "array",
               "items": {
                 "type": "object",
                 "properties": {
+                  "Latitude": {
+                    "description": "Optional site latitude in decimal degrees, together with Longitude.",
+                    "type": "number"
+                  },
+                  "Longitude": {
+                    "description": "Optional site longitude in decimal degrees, together with Latitude.",
+                    "type": "number"
+                  },
                   "Name": {
                     "description": "Name shown in the Environment tab, for example the office or data center.",
                     "type": "string",

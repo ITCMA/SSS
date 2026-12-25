@@ -8,7 +8,8 @@ namespace Sss.Web.Services;
 /// <summary>One device on the world map: who, from where, how it came in and where the session runs. Source says who named the place: "citrix" (reported by the
 /// Monitor) or "network" (one of your own networks); null = no place known. Way is "gateway", "direct" or "unknown".</summary>
 public sealed record MapPoint(string User, string? Sid, string? Device, string Country, string City, string? Machine, string? Group, string? Platform, bool Desktop,
-    string? Network = null, string? Kind = null, string Way = "unknown", string? Source = null, DateTimeOffset? At = null, int Connections = 1, bool Internal = false);
+    string? Network = null, string? Kind = null, string Way = "unknown", string? Source = null, DateTimeOffset? At = null, int Connections = 1, bool Internal = false,
+    double? Latitude = null, double? Longitude = null, string? ReportedCountry = null, string? ReportedCity = null);
 
 /// <summary>The devices of a period for the map. NoUserId = sessions for which the Monitor names no user; Unresolved = sessions whose user id the user table did
 /// not return; CitrixFields = whether this site has location fields at all (null = not known); Networks = whether own networks have a place.</summary>
@@ -20,7 +21,7 @@ public sealed record UnnamedNetwork(string Network, int Devices);
 
 /// <summary>One place a user connected from. Kind: "office", "home", "vpn" or "other" as set for your own network; without a setting "usual" (most days), "regular" (again and again), "away"
 /// (Citrix names another place than usual) or "" (cannot be told).</summary>
-public sealed record UserPlace(string? Network, string Country, string City, string Way, string Kind, int Connections, int Days, DateTimeOffset First, DateTimeOffset Last, bool Current, IReadOnlyList<string> Devices, bool Internal);
+public sealed record UserPlace(string? Network, string Country, string City, string Way, string Kind, int Connections, int Days, DateTimeOffset First, DateTimeOffset Last, bool Current, IReadOnlyList<string> Devices, bool Internal, double? Latitude = null, double? Longitude = null, string? Source = null);
 
 /// <summary>Where a user connected from in the last days, the latest place first.</summary>
 public sealed record UserPlaces(int Days, IReadOnlyList<UserPlace> Places, bool? CitrixFields, bool Networks, bool Demo = false);
@@ -30,12 +31,18 @@ public sealed class NetworkPlaces
 {
     private readonly List<(LocationOptions Location, IPNetwork Net)> _nets;
 
-    public NetworkPlaces(IEnumerable<LocationOptions> locations) => _nets = locations.Where(l => l.Name.Length > 0)
+    public OfflineCity? Database { get; }
+    public bool PreferOfflineGeoIp { get; init; }
+    public NetworkPlaces(IEnumerable<LocationOptions> locations, OfflineCity? database = null)
+    {
+        Database = database;
+        _nets = locations.Where(l => l.Name.Length > 0)
         .SelectMany(l => l.Networks.Select(n => (Location: l, Net: EnvironmentService.ParseNetwork(n)))).Where(x => x.Net is not null)
         .Select(x => (x.Location, Net: x.Net!.Value)).OrderByDescending(x => x.Net.PrefixLength).ToList();
+    }
 
     public bool Any => _nets.Count > 0;
-    public bool AnyPlace => _nets.Any(n => n.Location.Country.Length > 0);
+    public bool AnyPlace => _nets.Any(n => n.Location.Country.Length > 0 || n.Location.Latitude.HasValue);
 
     public LocationOptions? Match(string? address)
     {
@@ -59,7 +66,7 @@ public sealed class NetworkPlaces
 
 /// <summary>Where the devices are: live and over a period for the world map, and the last places of one user. The place comes from Citrix when the site reports
 /// one, otherwise from your own networks. Nothing is asked from the internet and nothing is stored; the Monitor keeps the connections.</summary>
-public sealed class LocationService(SssOptions options, IMonitorClient? monitor, IHelpdeskProvider? helpdesk, TimeProvider clock, bool demo = false)
+public sealed class LocationService(SssOptions options, IMonitorClient? monitor, IHelpdeskProvider? helpdesk, TimeProvider clock, bool demo = false, OfflineCity? database = null)
 {
     public static readonly IReadOnlyDictionary<string, TimeSpan> Periods = new Dictionary<string, TimeSpan>
     {
@@ -71,7 +78,7 @@ public sealed class LocationService(SssOptions options, IMonitorClient? monitor,
 
     private readonly ConcurrentDictionary<string, (DateTimeOffset At, MapView View)> _maps = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly NetworkPlaces _own = new(demo && options.Environment.Locations.Length == 0 ? DemoLocations() : options.Environment.Locations);
+    private readonly NetworkPlaces _own = new(demo && options.Environment.Locations.Length == 0 ? DemoLocations() : options.Environment.Locations, demo ? null : database) { PreferOfflineGeoIp = options.Environment.PreferOfflineGeoIp };
 
     /// <summary>How many days back places may be shown (0 = live only).</summary>
     public int HistoryDays => Math.Clamp(options.Environment.LocationHistoryDays, 0, 30);
@@ -146,16 +153,22 @@ public sealed class LocationService(SssOptions options, IMonitorClient? monitor,
         return byKey;
     }
 
-    /// <summary>The place of a connection. A place Citrix reports for a connection through a gateway wins over your networks, because private addresses of home
-    /// routers can look like those of an office; in every other case your own network is the better source.</summary>
-    public static (string Country, string City, string? Network, string? Kind, string? Source) PlaceOf(NetworkPlaces? own, string? address, string? country, string? city, string way)
+    public sealed record Place(string Country, string City, string? Network, string? Kind, string? Source, double? Latitude = null, double? Longitude = null);
+
+    // Private client networks behind a gateway can overlap an office. A VPN identifies a tunnel, not the user's location.
+    public static Place PlaceOf(NetworkPlaces? own, string? address, string? country, string? city, string way)
     {
         country = (country ?? "").Trim();
         city = (city ?? "").Trim();
-        var citrix = country.Length > 0 || city.Length > 0;
-        if (own?.Match(address) is not { } l || (citrix && way == "gateway")) return (country, city, null, null, citrix ? "citrix" : null);
-        var kind = l.Kind.Length > 0 ? l.Kind.ToLowerInvariant() : null;
-        return l.Country.Length > 0 ? (l.Country, l.City, l.Name, kind, "network") : (country, city, l.Name, kind, citrix ? "citrix" : null);
+        var target = own?.Match(address);
+        if (way == "gateway" && NetworkPlaces.IsPrivate(address) && target?.Kind.ToLowerInvariant() != "vpn") target = null;
+        var kind = target?.Kind.ToLowerInvariant();
+        if (kind == "vpn") return new("", "", target!.Name, kind, null);
+        if (target is not null && (target.Country.Length > 0 || target.Latitude.HasValue))
+            return new(target.Country, target.City, target.Name, kind, "network", target.Latitude, target.Longitude);
+        if ((city.Length == 0 || own?.PreferOfflineGeoIp == true) && own?.Database?.Find(address) is { } estimate)
+            return new(estimate.Country, estimate.City, target?.Name, kind, "geoip", estimate.Latitude, estimate.Longitude);
+        return new(country, city, target?.Name, kind, country.Length + city.Length > 0 ? "citrix" : null);
     }
 
     /// <summary>One point per live session (at most 3000), the sessions of one user next to each other.</summary>
@@ -166,7 +179,7 @@ public sealed class LocationService(SssOptions options, IMonitorClient? monitor,
             var (name, sid) = s.UserId is { } id && users.TryGetValue(id, out var u) ? (u.Name, (string?)u.Sid) : byKey is not null && byKey.TryGetValue(s.SessionKey, out var b) ? (b.Name, b.Sid) : ("", null);
             var way = EnvironmentService.WayOf(s.ConnectedVia, s.ClientName, s.Machine);
             var p = PlaceOf(own, s.ClientAddress, s.ClientCountry, s.ClientCity, way);
-            return new MapPoint(name, sid, s.ClientName, p.Country, p.City, s.Machine, s.DesktopGroup, s.ClientPlatform, s.IsDesktop, p.Network, p.Kind, way, p.Source, s.Start, 1, NetworkPlaces.IsPrivate(s.ClientAddress));
+            return new MapPoint(name, sid, s.ClientName, p.Country, p.City, s.Machine, s.DesktopGroup, s.ClientPlatform, s.IsDesktop, p.Network, p.Kind, way, p.Source, s.Start, 1, NetworkPlaces.IsPrivate(s.ClientAddress), p.Latitude, p.Longitude, s.ClientCountry, s.ClientCity);
         })
         .OrderBy(p => p.User, StringComparer.OrdinalIgnoreCase).Take(3000).ToList();
 
@@ -178,10 +191,10 @@ public sealed class LocationService(SssOptions options, IMonitorClient? monitor,
             var user = s?.UserId is { } id && users.TryGetValue(id, out var u) ? u : null;
             var way = EnvironmentService.WayOf(c.Via, c.Client, s?.Machine);
             var p = PlaceOf(own, c.Address, c.Country, c.City, way);
-            return new MapPoint(user?.Name ?? "", user?.Sid, c.Client, p.Country, p.City, s?.Machine, s?.DesktopGroup, c.Platform, s?.IsDesktop ?? false, p.Network, p.Kind, way, p.Source, c.At, 1, NetworkPlaces.IsPrivate(c.Address));
+            return new MapPoint(user?.Name ?? "", user?.Sid, c.Client, p.Country, p.City, s?.Machine, s?.DesktopGroup, c.Platform, s?.IsDesktop ?? false, p.Network, p.Kind, way, p.Source, c.At, 1, NetworkPlaces.IsPrivate(c.Address), p.Latitude, p.Longitude, c.Country, c.City);
         })
         // a connection without a user and without a device name cannot be told apart from others: every one counts
-        .GroupBy(p => (User: p.User.ToLowerInvariant(), Device: (p.Device ?? (p.User.Length > 0 ? "" : p.At?.ToString("O")) ?? "").ToLowerInvariant(), p.Country, p.City, p.Network, p.Way))
+        .GroupBy(p => (User: p.User.ToLowerInvariant(), Device: (p.Device ?? (p.User.Length > 0 ? "" : p.At?.ToString("O")) ?? "").ToLowerInvariant(), p.Country, p.City, p.Network, p.Way, p.Latitude, p.Longitude, p.Source))
         .Select(g => g.MaxBy(p => p.At)! with { Connections = g.Count() })
         .OrderBy(p => p.User, StringComparer.OrdinalIgnoreCase).ThenByDescending(p => p.At).Take(3000).ToList();
 
@@ -207,10 +220,10 @@ public sealed class LocationService(SssOptions options, IMonitorClient? monitor,
                 var way = EnvironmentService.WayOf(c.Via, c.Client, null);
                 return (C: c, Way: way, P: PlaceOf(own, c.Address, c.Country, c.City, way), Internal: NetworkPlaces.IsPrivate(c.Address));
             })
-            .GroupBy(x => (x.P.Network, x.P.Country, x.P.City, x.P.Kind,
+            .GroupBy(x => (x.P.Network, x.P.Country, x.P.City, x.P.Kind, x.P.Latitude, x.P.Longitude, x.P.Source,
                 Side: x.P.Network is not null || x.P.Country.Length + x.P.City.Length > 0 ? "" : x.Way == "gateway" ? "outside" : x.Internal ? "inside" : "unknown"))
             .Select(g => new UserPlace(g.Key.Network, g.Key.Country, g.Key.City, g.Any(x => x.Way == "gateway") ? "gateway" : g.Any(x => x.Way == "direct") ? "direct" : "unknown", g.Key.Kind ?? "", g.Count(), g.Select(x => x.C.At.UtcDateTime.Date).Distinct().Count(),
-                g.Min(x => x.C.At), g.Max(x => x.C.At), g.Any(x => x.C.End is null), g.Select(x => x.C.Client).OfType<string>().Where(c => c.Trim().Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(6).ToList(), g.Any(x => x.Internal)))
+                g.Min(x => x.C.At), g.Max(x => x.C.At), g.Any(x => x.C.End is null), g.Select(x => x.C.Client).OfType<string>().Where(c => c.Trim().Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(6).ToList(), g.Any(x => x.Internal), g.Key.Latitude, g.Key.Longitude, g.Key.Source))
             .ToList();
         // where nothing at all is known, nothing can be called usual or regular
         static bool Known(UserPlace p) => p.Network is not null || p.Country.Length + p.City.Length > 0 || p.Way == "gateway" || p.Internal;

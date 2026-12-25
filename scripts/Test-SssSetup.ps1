@@ -67,6 +67,12 @@ if ($Redact) {
         Microsoft.PowerShell.Utility\Write-Host @p
     }
 }
+function Get-StatusName($check) {
+    if ($check.id -eq 'retention' -and $check.PSObject.Properties['label'] -and $check.label -in 'Reports', 'Trend') {
+        return "retention ($($check.label))"
+    }
+    return $check.id
+}
 function Ok($m)   { Write-Host "[ OK ] $m" -ForegroundColor Green }
 function Bad($m, $fix) {
     Write-Host "[FAIL] $m" -ForegroundColor Red
@@ -147,6 +153,8 @@ if ($cfg -and $cfg.Helpdesk -and $cfg.Helpdesk.Group) {
         [void](New-Object System.Security.Principal.NTAccount($cfg.Helpdesk.Group)).Translate([System.Security.Principal.SecurityIdentifier])
         Ok "Helpdesk group '$($cfg.Helpdesk.Group)' resolves"
     } catch { Bad "Helpdesk group '$($cfg.Helpdesk.Group)' does not resolve (helpdesk features stay off)" 'Create the group (New-ADGroup) or correct Sss:Helpdesk:Group (DOMAIN\Group)' }
+} elseif ($cfg.Roles.Level1Group -or $cfg.Roles.Level2Group -or $cfg.Roles.Level3Group) {
+    Info 'Helpdesk role groups configured (Sss:Roles)'
 } else { Info 'No helpdesk group configured (optional)' }
 
 # 6. Folder permissions ---------------------------------------------------------------------------
@@ -187,12 +195,13 @@ foreach ($u in $urls) {
             try {
                 $st = Invoke-RestMethod -Uri "$base/api/helpdesk/status" -UseDefaultCredentials -TimeoutSec 60
                 foreach ($c in $st) {
-                    if ($c.ok -eq $true) { Ok ("status: {0} ({1})" -f $c.id, $c.detail) }
+                    $checkName = Get-StatusName $c
+                    if ($c.ok -eq $true) { Ok ("status: {0} ({1})" -f $checkName, $c.detail) }
                     elseif ($c.ok -eq $false -and $c.id -eq 'monitor' -and $c.detail -match '404') {
-                        Bad ("status: {0} ({1})" -f $c.id, $c.detail) ('The Monitor service answers on http:// only (it listens on its own address, not in IIS). Either set Sss:Citrix:Monitor:UseHttps to false, or enable HTTPS in Citrix.Monitor.exe.Config (owin:baseAddress) on the controller, see "Monitor over HTTPS" in docs/MULTI-SERVER.md')
+                        Bad ("status: {0} ({1})" -f $checkName, $c.detail) ('The Monitor service answers on http:// only (it listens on its own address, not in IIS). Either set Sss:Citrix:Monitor:UseHttps to false, or enable HTTPS in Citrix.Monitor.exe.Config (owin:baseAddress) on the controller, see "Monitor over HTTPS" in docs/MULTI-SERVER.md')
                     }
-                    elseif ($c.ok -eq $false) { Bad ("status: {0} ({1})" -f $c.id, $c.detail) 'See docs/OPERATIONS.md, "Logs and troubleshooting"' }
-                    else { Warn ("status: {0} ({1})" -f $c.id, $c.detail) }
+                    elseif ($c.ok -eq $false) { Bad ("status: {0} ({1})" -f $checkName, $c.detail) 'See docs/OPERATIONS.md, "Logs and troubleshooting"' }
+                    else { Warn ("status: {0} ({1})" -f $checkName, $c.detail) }
                 }
             } catch { Info "Status endpoint not readable: $($_.Exception.Message)" }
         } else { Info 'You are not a helpdesk member, so the detailed status check was skipped (the "Status" tab shows the same checks).' }

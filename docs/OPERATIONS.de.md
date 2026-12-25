@@ -17,6 +17,14 @@ Alles, was ein Administrator nach der ersten Installation tut: aktualisieren, pr
 
 `-Update` kopiert die neuen Dateien und behält `sss.config.json`, den App-Pool, die Berechtigungen und das Audit-Protokoll. Die vorherige Version bleibt in `<Installationsordner>.previous`. Antwortet die neue Version dem Smoke-Test nicht, stellt der Installer die vorherige selbst wieder her. `-Uninstall` behält Dateien, Konfiguration und Audit-Protokolle; lösche den Ordner selbst, wenn du sie nicht mehr brauchst.
 
+### Update von 1.0.3 auf 1.0.5
+
+1. SHA-256 prüfen und das ZIP in einen neuen Ordner entpacken. Das bisherige Installationspaket aufbewahren. Vor dem Update Konfiguration, Schlüssel und Daten separat sichern. In einer Farm alle Server mit gemeinsamer Meldungsablage im selben Wartungsfenster aktualisieren. Mischbetrieb vermeiden.
+2. Direktes Update ohne 1.0.4. Im entpackten Ordner als Administrator `.\install.ps1 -Update` aufrufen. Bei abweichenden Pfaden, Site oder Pool die bisherigen Parameter angeben. Für direkte Schreibrechte optional `-ConfigEditor` ergänzen. Bereits erteilte Rechte bleiben erhalten. Siehe [Konfigurationseditor](CONFIGURATION.de.md).
+3. `.\Test-SssConfig.ps1` und `.\Test-SssSetup.ps1 -Redact` ausführen. Version 1.0.5, Broker, Monitor, Health-Probe und `retention (Reports)` prüfen. `retention (Trend)` erscheint auf dem zuständigen Server. Bei aktivierter Geo-IP die lokale [City-Datenbank](MAP.de.md) prüfen. Die MMDB ist nicht Teil des Pakets.
+4. Eine Sitzung, bestehende Meldungen, Rollen und Audit prüfen. Bei aktiviertem Editor eine harmlose Änderung speichern, aktivieren, wiederherstellen und erneut prüfen. Die HTTP-Warnung bleibt im Status sichtbar. Im Audit dürfen keine neuen Startwarnungen zu Monitor-HTTP erscheinen.
+5. Bei Problemen nach erfolgreichem Start den Server aus dem Betrieb nehmen. Die gesicherte kompatible Konfiguration wiederherstellen und das frühere Paket mit `-Update` installieren. Neue Daten und Audit-Protokolle erhalten. Vor erneuter Freigabe prüfen. Der automatische Rückfall beim fehlgeschlagenen Starttest stellt nur Anwendungsdateien wieder her.
+
 Ein Release vor der Installation prüfen: Jedes Release hat neben dem Zip eine `.sha256`-Datei (`Get-FileHash .\sss-vX.Y.Z-win-x64.zip` muss denselben Wert zeigen).
 
 Nach jeder Installation und jedem Update beide Prüfungen ausführen (sie lesen nur und ändern nichts):

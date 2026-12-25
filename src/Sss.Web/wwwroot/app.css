@@ -501,3 +501,13 @@ svg.chart2 .gridl { stroke: var(--border); stroke-dasharray: 2 3; } svg.chart2 .
   #live td:last-child .rowactions { flex-direction: column; align-items: stretch; }
 }
 #trend-table .state-active, #trend-table .state-disconnected { white-space: nowrap; }
+
+/* Keep the local configuration draft readable in narrow windows. */
+#cfg-preview { max-height: 18rem; overflow: auto; padding: 1rem; border: 1px solid var(--border); }
+#cfg-table input[type=number] { width: 9em; max-width: 100%; }
+#geo-file { max-width: 100%; }
+.map-dot.cluster .map-core { stroke-dasharray: 3 2; }
+.cfg-edit fieldset { display:grid; gap:.5rem; margin:.5rem 0; min-width:0 }
+.cfg-edit label { display:grid; gap:.2rem }
+.cfg-edit textarea, .cfg-edit input:not([type=checkbox]) { width:100%; min-width:8rem; box-sizing:border-box }
+#cfg-preview { white-space:pre-wrap; overflow-wrap:anywhere; max-height:22rem; overflow:auto }

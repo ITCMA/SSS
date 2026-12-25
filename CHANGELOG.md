@@ -2,6 +2,34 @@
 
 All notable changes to SSS. The project follows [Semantic Versioning](docs/COMPATIBILITY.md); versions below 1.0.0 could change configuration keys between minor versions, and every such change is listed here.
 
+## 1.0.5 - 2026-12-25
+
+Includes the fixes from the internal 1.0.4 builds. Upgrade directly from 1.0.3. Update all servers sharing a reports folder together. Existing reports remain readable and are not resent. No configuration change is required. See [upgrade and rollback](docs/OPERATIONS.md).
+
+### Security
+- Configuration writes use an explicit field list, a cross-process file lock, revision checks and protected backups. The editor rejects redirected configuration files. A failed replacement retains the preceding backup.
+
+### Fixed
+- Setup distinguishes Reports and Trend retention checks.
+- The Monitor HTTP startup warning no longer enters the ops stream shown in Audit or its forwarding destinations. Standard application logs, Status and setup checks retain the warning.
+- The map no longer scatters points or pins unknown cities to a country centre. Ambiguous names stay unresolved. Private home subnets behind gateways no longer identify offices. VPN networks do not identify physical locations.
+
+- F01. Masked Insights omit audit events even for helpdesk members with the Auditor role. The audit view still shows the original entries.
+- F02–F03. Report and trend retention run at startup and hourly, independently of user activity and Monitor collection. Status shows cleanup results.
+- F04 and F09. Helpdesk shows the full open count, pages through all reports, sorts by age or category and finds reports by the number given to the user. Open reports aged 24 hours or more are marked.
+- F05. Web workers coordinate report limits, closing and delivery through shared file locks and unique temporary files.
+- F06. Reports keep pending notification destinations across restarts. The worker retries failed destinations and the helpdesk sees pending delivery.
+- F07. Closing a report now respects `Sss:Helpdesk:ReasonRequired` and records the reason in the audit trail.
+- F08. Invalid session list entries and empty selections return HTTP 400 for helpdesk messages and selected logoffs.
+
+### Added
+- CI and release checks cover offline map and editor JavaScript. Windows packages carry runtime licences and third-party notices.
+- MMDB startup status, database type, UTC build time and per-process hit and lookup counters. Setup checks distinguish role groups from the legacy helpdesk group.
+- Offline GeoNames cities500 index with 237,976 places, zoom-dependent clusters, per-row sources, precision and administrator diagnostics.
+- Optional site latitude and longitude for live sessions and history. Optional local City MMDB lookup with configurable priority and browser-side file preparation for isolated networks. No online lookups.
+- The configuration editor (CFG01–12) adds schema-guided editing for existing administrators, validation, change preview, optional single-file saves with revision checks, protected rollback, audit and controlled restart. Enable writes with `install.ps1 -ConfigEditor`. JSON export remains a merge fragment.
+- Geo status shows the resolved server path. Installation creates the default private geo directory. The portal distinguishes City MMDB files from public map assets.
+
 ## 1.0.3 - 2026-12-23
 
 Connection failures are rated by what they meant for the user. Only the SSS server needs the update; the days kept so far are read once more.

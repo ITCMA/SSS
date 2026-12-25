@@ -79,6 +79,7 @@ param(
     [switch]$Interactive,
     [switch]$Update,
     [switch]$Uninstall,
+    [switch]$ConfigEditor,
     [switch]$SkipSmokeTest,
     [switch]$HealthEndpoint,
     [switch]$MetricsEndpoint
@@ -204,7 +205,7 @@ if ($PSCmdlet.ShouldProcess($PhysicalPath, 'Copy application files')) {
         Remove-Item $offline -Force -ErrorAction SilentlyContinue
     }
     New-Item -ItemType Directory -Force -Path (Join-Path $PhysicalPath 'logs') | Out-Null
-    New-Item -ItemType Directory -Force -Path (Join-Path $PhysicalPath 'data') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $PhysicalPath 'data\geo') | Out-Null
     Ok "Files copied to $PhysicalPath"
 }
 
@@ -357,6 +358,21 @@ if ($identity -and $PSCmdlet.ShouldProcess($PhysicalPath, 'Restrict configuratio
         if ($granted -ne 0 -or $LASTEXITCODE -ne 0) { Warn "Could not restrict $item; check who can read it." }
     }
     Ok 'Configuration, logs and data: no longer readable by every local user'
+}
+
+if ($ConfigEditor -and $PSCmdlet.ShouldProcess($PhysicalPath, 'Allow the SSS identity to replace existing configuration files')) {
+    if (-not $identity) { throw 'Cannot determine the application pool identity.' }
+    $store = Join-Path $PhysicalPath 'data\config-editor'
+    New-Item -ItemType Directory -Force -Path $store | Out-Null
+    & icacls $store /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "${identity}:(OI)(CI)M" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot protect the configuration backup directory.' }
+    foreach ($name in 'sss.config.json', 'sss.local.json') {
+        $file = Join-Path $PhysicalPath $name
+        if (Test-Path -LiteralPath $file) {
+            & icacls $file /grant:r "${identity}:M" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Cannot grant modify on $name" }
+        }
+    }
 }
 
 $httpsBinding = Get-WebBinding -Name $SiteName -Protocol 'https' -ErrorAction SilentlyContinue

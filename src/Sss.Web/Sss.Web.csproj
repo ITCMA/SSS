@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
+    <Version>1.0.5</Version>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -16,9 +17,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="MaxMind.Db" Version="5.3.0" />
     <Content Include="Citrix\*.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- development-only settings (fixed demo identity) never ship to a server -->
     <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
 
+  <ItemGroup><EmbeddedResource Include="../../docs/sss.config.schema.json" LogicalName="Sss.Schema" /></ItemGroup>
 </Project>

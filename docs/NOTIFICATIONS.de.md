@@ -49,13 +49,19 @@ Die Meldung enthält: Benutzer, Sitzung, Maschine, Bereitstellungsgruppe, Zustan
 
 Ein Benutzer kann 3 Meldungen je Minute und 10 je Tag senden. Meldungen sind kleine Dateien im Datenordner (`data\reports`) und werden nach 14 Tagen gelöscht. Mehrere Server brauchen einen gemeinsamen Ordner (`Sss:Reports:Directory`).
 
+**Meldung finden.** Die achtstellige Nummer aus der Bestätigung steht auch auf der Meldung und in der Benachrichtigung. Gib die Nummer oder ihren Anfang in die Suche ein. Die Liste zeigt 25 Einträge pro Seite, offene vor erledigten. Die Überschrift zählt alle offenen Meldungen, auch bei einer Suche. Du kannst innerhalb der beiden Gruppen nach Alter oder Kategorie sortieren. Nach 24 Stunden erscheint ein Hinweis. Beim Abschließen gilt die [Ticketpflicht](ROLES.de.md) der Installation.
+
+**Versand.** SSS speichert ausstehende Ziele in der Meldungsdatei. Bei einem Neustart setzt der Dienst den Versand fort. Die Anzeige *Versand ausstehend* bleibt bei Zustellfehlern sichtbar. SSS versucht die ausstehenden Ziele nach dem nächsten Aufwachen des Dienstes erneut. Ein Absturz nach dem Versand und vor dem Speichern der Bestätigung kann zu einer doppelten Nachricht führen. Neue Ziele erhalten keine alten Meldungen. Bei deaktivierten Meldungen pausiert der Versand. Mit Ablauf der Aufbewahrungsfrist endet auch der Versand.
+
+**Mehrere Server.** Alle Instanzen benötigen dieselbe Zielkonfiguration und einen gemeinsamen Ordner mit exklusiven Dateisperren und atomarem Umbenennen. Die leeren Dateien `.reports.lock` und `.sender.lock` dürfen liegen bleiben. Aktualisiere die Server zusammen. Ältere Versionen kennen die Sperren und den Versandstatus noch nicht.
+
 ## Ziele
 
 - **Teams**: Im Kanal *Workflows* wählen, dort eine Vorlage, die bei einer Webhook-Anforderung in den Kanal schreibt, und die Adresse kopieren. Die älteren Office-365-Connectors hat Microsoft eingestellt. `Format`: `Teams`.
 - **Slack, Mattermost und andere**, die `{"text": "..."}` annehmen: `Format`: `Text`.
 - **E-Mail**: über den eigenen Mailserver, mit STARTTLS (nur in einem geschützten Netz abschalten). Port 465 wird nicht unterstützt. Eine Anmeldung liest ihr Kennwort aus einer Datei (`PasswordFile`), die nur die Identität des Anwendungspools lesen darf.
 
-`Topics` (`Alerts`, `Reports`) schickt jedes Thema an ein eigenes Ziel. Eine Zustellung wird dreimal versucht; der letzte Fehler jedes Ziels steht auf der Seite **Status**. Webhook-Adressen werden nie vollständig angezeigt oder protokolliert.
+`Topics` (`Alerts`, `Reports`) schickt jedes Thema an ein eigenes Ziel. Pro Durchlauf gibt es bis zu drei Zustellversuche. Der letzte Fehler jedes Ziels steht auf der Seite **Status**. Webhook-Adressen werden nie vollständig angezeigt oder protokolliert.
 
 ## Datenschutz
 

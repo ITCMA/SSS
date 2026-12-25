@@ -17,13 +17,16 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
+      - name: Check offline map and configuration editor
+        run: node tests/scripts/Check-Map.cjs
       - run: dotnet test --configuration Release
       - name: Publish (win-x64, self-contained, ReadyToRun)
-        run: dotnet publish src/Sss.Web -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -p:Version="${GITHUB_REF_NAME#v}" -o "dist/sss/app"
+        run: dotnet publish src/Sss.Web -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -p:DebugType=None -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false -p:Version="${GITHUB_REF_NAME#v}" -o "dist/sss/app"
       - name: Package
         run: |
-          cp scripts/install.ps1 scripts/Install-SssJea.ps1 scripts/Test-SssSetup.ps1 scripts/Test-SssCitrix.ps1 scripts/Test-SssCloud.ps1 scripts/Sync-SssConfig.ps1 scripts/Test-SssConfig.ps1 scripts/Register-SssShadow.ps1 scripts/Start-SssShadow.ps1 LICENSE README.md README.de.md dist/sss/
+          cp scripts/install.ps1 scripts/Install-SssJea.ps1 scripts/Test-SssSetup.ps1 scripts/Test-SssCitrix.ps1 scripts/Test-SssCloud.ps1 scripts/Sync-SssConfig.ps1 scripts/Test-SssConfig.ps1 scripts/Register-SssShadow.ps1 scripts/Start-SssShadow.ps1 LICENSE README.md README.de.md CHANGELOG.md SECURITY.md CONTRIBUTING.md dist/sss/
           cp -r docs dist/sss/docs
+          python3 scripts/Copy-RuntimeNotices.py dist/sss
           (cd dist && zip -qr "../sss-${GITHUB_REF_NAME}-win-x64.zip" sss)
           sha256sum "sss-${GITHUB_REF_NAME}-win-x64.zip" > "sss-${GITHUB_REF_NAME}-win-x64.zip.sha256"
       - name: Attest build provenance
@@ -34,4 +37,9 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "sss-${GITHUB_REF_NAME}-win-x64.zip" "sss-${GITHUB_REF_NAME}-win-x64.zip.sha256" --title "SSS ${GITHUB_REF_NAME}" --generate-notes $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
+        run: |
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          args=(--generate-notes)
+          if [[ -s "$notes" ]]; then args=(--notes-file "$notes"); fi
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "sss-${GITHUB_REF_NAME}-win-x64.zip" "sss-${GITHUB_REF_NAME}-win-x64.zip.sha256" --verify-tag --title "SSS ${GITHUB_REF_NAME}" "${args[@]}"

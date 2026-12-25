@@ -8,6 +8,7 @@ namespace Sss.Web.Audit;
 /// worker restarts and sink problems reach the same central destinations as the audit trail. Identical messages are written once a minute.</summary>
 public sealed class OpsLoggerProvider(JsonlStream stream, TimeProvider clock) : ILoggerProvider
 {
+    public static readonly EventId MonitorHttpStartup = new(10501, nameof(MonitorHttpStartup));
     private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private readonly ConcurrentDictionary<string, DateTimeOffset> _last = new();
 
@@ -45,6 +46,8 @@ public sealed class OpsLoggerProvider(JsonlStream stream, TimeProvider clock) : 
 
         public void Log<TState>(LogLevel level, EventId id, TState state, Exception? ex, Func<TState, Exception?, string> formatter)
         {
+            // Keep the persistent configuration warning in standard logging and Status only.
+            if (level == LogLevel.Warning && id == MonitorHttpStartup && id.Name == MonitorHttpStartup.Name) return;
             if (IsEnabled(level)) owner.Write(category, level, formatter(state, ex), ex);
         }
     }

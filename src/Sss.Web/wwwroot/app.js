@@ -557,7 +557,7 @@ async function loadHdList() {
   state.hdLive = await r.json();
   loaded();
   renderHd();
-  loadReports().catch(() => {});
+  loadReports().catch(() => setStatus(t('error'), true));
   $('updated').textContent = t('lastUpdated', { time: new Intl.DateTimeFormat(state.lang, { timeStyle: 'medium' }).format(new Date()) });
 }
 
@@ -614,7 +614,7 @@ const logoffSelected = (s, question) => state.view === 'hduser'
 // ---------- status page (helpdesk) ----------
 const CHECK_LABEL = { version: 'stVersion', provider: 'stProvider', identity: 'stIdentity', uptime: 'stUptime', audit: 'stAudit', config: 'stConfig',
   helpdesk: 'stHelpdesk', 'processes-role': 'stProcessesRole', broker: 'stBroker', monitor: 'stMonitor', 'monitor-https': 'stMonitorHttps',
-  controllers: 'stControllers', controller: 'stController', 'monitor-data': 'stMonitorData', notify: 'stNotify', sink: 'stSink', instances: 'stInstances', instance: 'stInstance' };
+  controllers: 'stControllers', controller: 'stController', 'monitor-data': 'stMonitorData', notify: 'stNotify', geoip: 'geoTools', retention: 'stRetention', sink: 'stSink', instances: 'stInstances', instance: 'stInstance' };
 
 async function loadSys() {
   const r = await fetch('api/helpdesk/status', { credentials: 'same-origin' });
@@ -622,6 +622,7 @@ async function loadSys() {
   if (r.status === 429) { setStatus(t('rateLimited'), true); return; }
   if (!r.ok) throw new Error(String(r.status));
   const checks = await r.json();
+  if ($('cfg').open) refreshGeoStatus();
   loaded();
   const tr = el('tr', {}, el('th', { scope: 'col', text: t('colCheck') }), el('th', { scope: 'col', text: t('colResult') }), el('th', { scope: 'col', text: '' }));
   $('sys-table').tHead.replaceChildren(tr);
@@ -643,6 +644,8 @@ async function loadCfg() {
   const r = await fetch('api/helpdesk/config', { credentials: 'same-origin' });
   if (!r.ok) { setStatus(t(r.status === 429 ? 'rateLimited' : 'error'), true); return; }
   state.cfg = await r.json();
+  initOfflineTools();
+  await setupEditor();
   renderCfg();
 }
 
@@ -658,7 +661,7 @@ function renderCfg() {
   const rows = (state.cfg ?? []).filter((c) => (!sel.value || c.source === sel.value) && (!onlyChanged || c.explicit) && (!f || `${c.path} ${c.value} ${c.source}`.toLowerCase().includes(f)));
   $('cfg-table').tHead.replaceChildren(el('tr', {}, ...['colSetting', 'colValue', 'colSource'].map((k) => el('th', { scope: 'col', text: t(k) }))));
   $('cfg-table').tBodies[0].replaceChildren(...rows.map((c) => el('tr', {},
-    cell(t('colSetting'), c.path), cell(t('colValue'), c.value),
+    cell(t('colSetting'), c.path), cell(t('colValue'), configEditor(c)),
     cell(t('colSource'), cfgSourceName(c.source)))));
   for (const td of $('cfg-table').querySelectorAll('td')) td.classList.add('wrap');
   $('cfg-table').hidden = rows.length === 0;
@@ -1525,7 +1528,7 @@ function placeList(d) {
   return el('ul', { class: 'placelist' }, ...d.places.map((p) => el('li', {},
     el('span', { class: 'plicon', 'aria-hidden': 'true', text: p.kind === 'regular' && p.way === 'gateway' ? KIND_ICON.home : KIND_ICON[p.kind] ?? (p.way === 'gateway' ? '🌐' : '•') }),
     el('span', { class: 'grow' }, el('strong', { text: placeName(p) }), p.kind ? el('span', { class: `tag k-${p.kind}`, text: t(p.kind === 'regular' && p.way === 'gateway' ? 'plKind_regularOut' : `plKind_${p.kind}`) }) : '',
-      el('small', { class: 'muted', text: [wayText(p.way), t('plDays', { n: p.days }), p.devices.join(', ')].filter(Boolean).join(' · ') })),
+      el('small', { class: 'muted', text: [p.source === 'geoip' ? t('geoEstimate') : p.source === 'network' ? t('geoNetwork') : p.source === 'citrix' ? 'Citrix' : '', wayText(p.way), t('plDays', { n: p.days }), p.devices.join(', ')].filter(Boolean).join(' · ') })),
     el('span', { class: 'plwhen', text: p.current ? t('plNow') : df.format(new Date(p.last)) }))));
 }
 async function loadUserPlaces() {
@@ -1567,35 +1570,56 @@ async function sendReport() {
     setStatus(t('error'), true);
   }
 }
+let reportPage = 1, reportSeq = 0, reportTimer;
 async function loadReports() {
   if (!state.reports) return;
-  const r = await fetch('api/helpdesk/reports', { credentials: 'same-origin' });
-  if (!r.ok) return;
-  const list = await r.json(), open = list.filter((x) => !x.doneAt), done = list.filter((x) => x.doneAt);
+  const seq = ++reportSeq;
+  const number = $('rep-number').value.trim();
+  const query = new URLSearchParams({ page: reportPage, sort: $('rep-sort').value, number });
+  const r = await fetch(`api/helpdesk/reports?${query}`, { credentials: 'same-origin' });
+  if (!r.ok) throw new Error(String(r.status));
+  const result = await r.json();
+  if (seq !== reportSeq) return;
+  reportPage = result.page;
+  $('rep-prev').disabled = reportPage <= 1;
+  $('rep-next').disabled = reportPage >= result.pages;
+  $('rep-page').textContent = t('repPage', { page: reportPage, pages: result.pages, n: result.total });
   const card = (x) => {
     const user = el('button', { type: 'button', text: t('insOpenUser'), 'aria-label': `${t('insOpenUser')}: ${x.user}` });
     user.addEventListener('click', () => openUser(x.sid, x.user));
     const ready = !x.doneAt && state.caps.act ? el('button', { type: 'button', text: t('repClose'), 'aria-label': `${t('repClose')}: ${x.user}` }) : '';
     if (ready) ready.addEventListener('click', async () => {
+      const dialog = $('rep-finish'), input = $('rep-reason');
+      $('rep-finish-title').textContent = `${t('repClose')} · #${x.id.slice(0, 8)} · ${x.user}`;
+      $('rep-reason-label').textContent = t(state.reasonRequired ? 'hdReason' : 'hdReasonOptional');
+      input.value = '';
+      input.required = state.reasonRequired;
+      dialog.returnValue = 'cancel';
+      dialog.showModal();
+      await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+      if (dialog.returnValue !== 'ok') return;
+      const reason = input.value.trim();
+      if (state.reasonRequired && !reason) { setStatus(t('hdReasonRequired'), true); return; }
       ready.disabled = true;
-      const p = await fetch(`api/helpdesk/reports/${encodeURIComponent(x.id)}/done`, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-TOKEN': await csrf() } }).catch(() => null);
-      if (!p?.ok) { state.csrf = null; ready.disabled = false; setStatus(t('error'), true); return; }
-      loadReports().catch(() => {});
+      try {
+        const p = await fetch(`api/helpdesk/reports/${encodeURIComponent(x.id)}/done`, { method: 'POST', credentials: 'same-origin',
+          headers: { 'X-CSRF-TOKEN': await csrf(), 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) });
+        if (!p.ok) throw new Error(String(p.status));
+        await loadReports();
+      } catch { state.csrf = null; ready.disabled = false; setStatus(t('error'), true); }
     });
     return el('article', { class: `report${x.doneAt ? ' done' : ''}` },
-      el('div', { class: 'section-head' }, el('h4', { text: `${t(`rep_${x.category}`)} · ${x.user}` }), el('span', { class: 'muted', text: fmtTime(x.at) })),
+      el('div', { class: 'section-head' }, el('h4', { text: `#${x.id.slice(0, 8)} · ${t(`rep_${x.category}`)} · ${x.user}` }), el('span', { class: 'muted', text: fmtDate(x.at) })),
+      x.queued ? el('small', { text: t('repQueued') }) : '',
+      !x.doneAt && Date.now() - Date.parse(x.at) >= 86400000 ? el('strong', { text: t('repAged') }) : '',
       x.text ? el('p', { class: 'reptext', text: x.text }) : '',
       x.facts.length ? keepOpen(el('details', {}, el('summary', { text: t('repFacts') }), el('dl', { class: 'facts' }, ...x.facts.map((f) => el('div', {}, el('dt', { text: f.key }), el('dd', { text: f.value }))))), `rep:${x.id}`) : '',
       el('div', { class: 'rowactions' }, user, ready), x.doneAt ? el('small', { class: 'muted', text: t('repDoneBy', { name: x.doneBy ?? '', time: fmtTime(x.doneAt) }) }) : '');
   };
   $('hd-reports').hidden = false;
-  $('hd-reports-h').textContent = `${t('repListTitle')} (${open.length})`;
-  $('hd-reports-open').replaceChildren(...open.map(card));
-  $('hd-reports-none').hidden = open.length > 0;
-  const fold = $('hd-reports-done');
-  fold.hidden = done.length === 0;
-  fold.querySelector('summary').textContent = t('repDoneList', { n: done.length });
-  fold.querySelector('.reports').replaceChildren(...done.map(card));
+  $('hd-reports-h').textContent = t('repOpenCount', { n: result.open });
+  $('hd-reports-open').replaceChildren(...result.items.map(card));
+  $('hd-reports-none').hidden = result.total > 0;
 }
 
 // A short history of the user whose sessions are shown (helpdesk): sessions, logon time against the delivery group, failures, reconnects.
@@ -2838,6 +2862,18 @@ async function init() {
   $('filter').addEventListener('input', (e) => { state.filter = e.target.value; render(); });
   for (const b of document.querySelectorAll('.refreshbtn')) b.addEventListener('click', refreshNow);
   setInterval(showAge, 5000);
+  const showReports = page => {
+    reportPage = page;
+    loadReports().catch(() => setStatus(t('error'), true));
+  };
+  $('rep-prev').addEventListener('click', () => showReports(Math.max(1, reportPage - 1)));
+  $('rep-next').addEventListener('click', () => showReports(reportPage + 1));
+  $('rep-sort').addEventListener('change', () => showReports(1));
+  $('rep-number').addEventListener('input', () => {
+    clearTimeout(reportTimer);
+    $('rep-number').value = $('rep-number').value.replace(/[^0-9a-f]/gi, '');
+    reportTimer = setTimeout(() => showReports(1), 300);
+  });
   $('report-open').addEventListener('click', openReport);
   $('report').addEventListener('close', () => { if ($('report').returnValue === 'ok') sendReport(); });
   $('logoff-disc').addEventListener('click', () => state.view === 'hduser'
@@ -2938,7 +2974,7 @@ async function init() {
   if (!$('demo').hidden && shot === 'insights' && state.helpdesk) { showView('insights'); await loadInsights(); }
   if (!$('demo').hidden && shot === 'machine' && state.helpdesk) { showView('insights'); await loadInsights(); await openMachine('rds-02.demo.local'); }
   if (!$('demo').hidden && shot === 'map' && state.helpdesk) { showView('map'); await loadMap(); }
-  state.timer = setInterval(() => { if (!document.hidden && !state.refreshing && !$('confirm').open && !$('report').open && state.view !== 'audit' && state.view !== 'env') load(); }, refreshSeconds * 1000);
+  state.timer = setInterval(() => { if (!document.hidden && !state.refreshing && !$('confirm').open && !$('report').open && !$('rep-finish').open && state.view !== 'audit' && state.view !== 'env') load(); }, refreshSeconds * 1000);
 }
 
 init();

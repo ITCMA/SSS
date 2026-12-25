@@ -7,7 +7,7 @@ const mapState = { geo: null, idx: null, data: null, places: [], unlocated: [], 
   period: 'live', seq: 0, sel: null, user: null, wantUser: null, fitted: false };
 const MAP_W = 3600, MAP_TOP = 110, MAP_H = 1390; // 80 degrees north to 59 degrees south, in 0.1 degree units
 
-const geoKey = (s) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const geoKey = (s) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const COUNTRY_ALIAS = { 'united states': 'US', usa: 'US', 'united states of america': 'US', 'russian federation': 'RU', 'korea republic of': 'KR', 'south korea': 'KR',
   'czech republic': 'CZ', czechia: 'CZ', 'great britain': 'GB', uk: 'GB', 'united kingdom': 'GB', turkiye: 'TR', 'viet nam': 'VN', 'the netherlands': 'NL', 'ivory coast': 'CI' };
 
@@ -21,64 +21,70 @@ async function mapGeo() {
   const r = await fetch('geo/world.json', { credentials: 'same-origin' });
   if (!r.ok) throw new Error(String(r.status));
   const geo = await r.json();
-  const byCountry = new Map(), byName = new Map(), places = new Map(), anyCity = new Map();
+  mapIndex(geo);
+  return geo;
+}
+
+function mapIndex(geo) {
+  const byCountry = new Map(), byName = new Map(), places = new Map(), anyCity = new Map(), short = new Map();
   for (const c of geo.countries) {
     for (const n of c.n) byName.set(geoKey(n), c);
     if (c.c && c.c !== '-99') { byCountry.set(c.c, c); byName.set(geoKey(c.c), c); }
     if (c.c3 && c.c3 !== '-99') byName.set(geoKey(c.c3), c);
   }
-  for (const [name, ascii, cc, lat, lon, pop] of geo.places) {
-    for (const n of new Set([geoKey(name), geoKey(ascii)])) {
+  // Null is a known ambiguity. Never replace it with a population-based guess.
+  function add(index, key, point) {
+    const old = index.get(key);
+    if (old === undefined) index.set(key, point);
+    else if (old && (old.lat !== point.lat || old.lon !== point.lon || old.cc !== point.cc)) index.set(key, null);
+  }
+  for (const [name, ascii, cc, lat, lon] of geo.places) {
+    const point = { lat, lon, cc };
+    for (const full of [name, ascii]) {
+      if (!full) continue;
+      const n = geoKey(full);
       if (!n) continue;
-      const key = `${cc}|${n}`, old = places.get(key);
-      if (!old || old.pop < pop) places.set(key, { lat, lon, pop });
-      const o2 = anyCity.get(n);
-      if (!o2 || o2.pop < pop) anyCity.set(n, { lat, lon, pop });
+      add(places, cc + '|' + n, point);
+      add(anyCity, n, point);
+      const base = geoKey(full.replace(/\s*[(/].*$/, '').replace(/ (am|an der|an|im|in der|ob der|vor der|bei|upon|on|sur|sous|del|de la) .*$/i, ''));
+      if (base && base !== n) add(short, cc + '|' + base, point);
     }
   }
-  // "Kempten (Allgäu)" and "Limburg an der Lahn" are reported as "Kempten" and "Limburg": the short name stands for the largest of them, unless a city has exactly that name
-  const short = new Map();
-  for (const [name, ascii, cc, lat, lon, pop] of geo.places) for (const full of new Set([name, ascii])) {
-    const n = geoKey(full.replace(/\s*[(/].*$/, '').replace(/ (am|an der|an|im|in der|ob der|vor der|bei|upon|on|sur|sous|del|de la) .*$/i, '')), key = `${cc}|${n}`;
-    if (n && n !== geoKey(full) && !places.has(key) && !(short.get(key)?.pop > pop)) short.set(key, { lat, lon, pop });
-  }
-  for (const [key, p] of short) places.set(key, p);
+  for (const [key, p] of short) if (!places.has(key)) places.set(key, p);
+  geo.places = []; // retain the indexes and country shapes only
   mapState.geo = geo;
   mapState.idx = { byCountry, byName, places, anyCity, u: geo.u };
-  return geo;
 }
 
-// Where is this session? The city first (exact place from the bundled list), then the middle of the country, otherwise unknown.
-function mapLocate(country, city) {
+function mapLocate(p) {
   const { byName, byCountry, places, anyCity, u } = mapState.idx;
-  const ck = geoKey(country), cityKey = geoKey(city);
-  const c = byName.get(ck) ?? (COUNTRY_ALIAS[ck] ? byCountry.get(COUNTRY_ALIAS[ck]) : null);
-  let lat = null, lon = null, exact = false;
-  if (cityKey) {
-    const find = (k) => (c && c.c ? places.get(`${c.c}|${k}`) : null) ?? (!c ? anyCity.get(k) : null);
-    const p = find(cityKey) ?? (CITY_ALIAS[cityKey] ? find(CITY_ALIAS[cityKey]) : null);
-    if (p) { lat = p.lat; lon = p.lon; exact = true; }
+  const ck = geoKey(p.country), city = geoKey(p.city);
+  const c = byName.get(ck) ?? byCountry.get(COUNTRY_ALIAS[ck]);
+  let lat = p.latitude, lon = p.longitude;
+  if (Number.isFinite(lat) && Number.isFinite(lon)) p.quality = p.source === 'geoip' ? 'geoEstimate' : 'geoSite';
+  else {
+    const find = key => c ? places.get(c.c + '|' + key) : ck ? undefined : anyCity.get(key);
+    let point = city ? find(city) : undefined;
+    if (point === undefined && CITY_ALIAS[city]) point = find(CITY_ALIAS[city]);
+    if (!point) {
+      p.quality = p.kind === 'vpn' ? 'geoVpn' : point === null ? 'geoAmbiguous' : city ? 'geoMissing' : ck ? 'geoCountry' : 'mapUnknown';
+      return null;
+    }
+    lat = point.lat; lon = point.lon;
+    p.quality = 'geoCity';
   }
-  if (lat == null && c) { lat = c.y; lon = c.x; }
-  if (lat == null) return null;
-  return { x: (lon + 180) * u, y: (90 - lat) * u, exact, country: c ? c.n[0] : country, land: c };
+  return { x: (lon + 180) * u, y: (90 - lat) * u, country: c ? c.n[0] : p.country, land: c };
 }
 
 function mapBuild(data) {
   const groups = new Map(), unlocated = [];
   for (const p of data.points) {
-    const loc = mapLocate(p.country, p.city);
+    const loc = mapLocate(p);
     if (!loc) { unlocated.push(p); continue; }
-    const city = (p.city ?? '').trim();
-    // a known place is one dot however it is spelled; a city missing from the bundled list still gets its own dot (named after the city), not the country's
-    const key = loc.exact ? `${Math.round(loc.x)}|${Math.round(loc.y)}` : `c|${loc.country}|${geoKey(city)}`;
-    if (!groups.has(key)) groups.set(key, { key, land: loc.land, x: loc.x, y: loc.y, exact: loc.exact, country: loc.country, city, sessions: [] });
+    const key = loc.x + '|' + loc.y;
+    if (!groups.has(key)) groups.set(key, { ...loc, key, city: p.city || p.network || '', sessions: [] });
     groups.get(key).sessions.push(p);
   }
-  // cities that are not in the list all sit in the middle of their country: spread them in a small ring so each keeps its own dot
-  const shared = new Map();
-  for (const g of groups.values()) if (!g.exact) { const k = `${Math.round(g.x)}|${Math.round(g.y)}`; (shared.get(k) ?? shared.set(k, []).get(k)).push(g); }
-  for (const list of shared.values()) if (list.length > 1) list.forEach((g, i) => { const a = i * 2.39996, d = 16 * Math.sqrt(i); g.x += Math.cos(a) * d; g.y += Math.sin(a) * d; });
   mapState.places = [...groups.values()].sort((a, b) => b.sessions.length - a.sessions.length);
   mapState.placeOf = new Map(mapState.places.flatMap((pl) => pl.sessions.map((x) => [x, pl])));
   mapState.unlocated = unlocated;
@@ -208,44 +214,41 @@ function mapApply(redraw) {
   if (redraw) mapDraw();
 }
 
-// One circle per place with the number of sessions; zoomed in far enough, every session is its own dot around the place.
+// Cluster in screen space only. Never change the coordinates of the underlying places.
+function mapClusters(places, px) {
+  const cells = new Map();
+  for (const pl of places) {
+    const key = Math.floor(pl.x * px / 42) + '/' + Math.floor(pl.y * px / 42);
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(pl);
+  }
+  return [...cells.values()].map(group => group.length === 1 ? group[0] : {
+    key: 'cluster:' + group[0].key, city: t('geoCluster', { n: group.length }), country: '', group,
+    x: group.reduce((v, p) => v + p.x, 0) / group.length, y: group.reduce((v, p) => v + p.y, 0) / group.length,
+    sessions: group.flatMap(p => p.sessions)
+  });
+}
+
 function mapDraw() {
   if (!mapEls.dots) return;
   const k = mapState.k, px = mapPx() * k, rad = (n) => n / px; // n is in screen pixels
   const g = mapEls.dots, q = mapState.query, marks = mapState.user?.marks ?? [], names = [];
   g.replaceChildren();
-  for (const place of mapState.places) {
-    const n = place.sessions.length, hit = place.sessions.some((s) => mapState.hits.has(s));
-    if (k >= 14 && n > 1) {
-      const head = svgEl('text', { x: place.x, y: place.y - rad(8.5) * Math.sqrt(n + 1) - rad(12), 'font-size': rad(14), 'text-anchor': 'middle', class: 'map-label place' });
-      head.textContent = `${place.city || place.country} (${n})`;
-      g.append(head);
-      place.sessions.forEach((s, i) => {
-        const a = i * 2.39996, d = rad(8.5) * Math.sqrt(i + 1), x = place.x + Math.cos(a) * d, y = place.y + Math.sin(a) * d;
-        const isHit = mapState.hits.has(s);
-        g.append(mapDot(x, y, rad(4), '', place, s, isHit ? 'hit' : q ? 'dim' : ''));
-        if (isHit) {
-          const tx = svgEl('text', { x: x + rad(9), y: y + rad(4), class: 'map-label', 'font-size': rad(11) });
-          tx.textContent = s.user || s.device || '';
-          g.append(tx);
-        }
-      });
-    } else {
-      const r = rad(Math.min(9 + Math.sqrt(n) * 3.2, 26));
-      g.append(mapDot(place.x, place.y, r, n > 1 ? String(n) : '', place, null, hit ? 'hit' : q || marks.length ? 'dim' : '', place.exact ? '' : 'approx'));
-      // the name of the place once, however many sessions come out there (many devices behind one provider address are one place)
-      if ((k >= 2.5 && !marks.length) || hit) {
-        names.push({ x: place.x, y: place.y, r, text: place.city || place.country, size: 12, cls: 'map-label' });
-      }
-    }
+  const visible = mapClusters(mapState.places, px);
+  for (const place of visible) {
+    const n = place.sessions.length, hit = place.sessions.some(s => mapState.hits.has(s));
+    const r = rad(Math.min(9 + Math.sqrt(n) * 3.2, 26));
+    g.append(mapDot(place.x, place.y, r, n > 1 ? String(n) : '', place, null, hit ? 'hit' : q || marks.length ? 'dim' : '', place.group ? 'cluster' : ''));
+    if ((k >= 2.5 && !marks.length) || hit)
+      names.push({ x: place.x, y: place.y, r, text: place.city || place.country, size: 12, cls: 'map-label' });
   }
   // the last places of the chosen user: a ring with the name of the place, the latest one filled
   marks.forEach((m, i) => {
     g.append(svgEl('circle', { cx: m.x, cy: m.y, r: rad(i === 0 ? 13 : 10), class: `map-user${i === 0 ? ' latest' : ''}` }));
     names.push({ x: m.x, y: m.y, r: rad(i === 0 ? 13 : 10), text: m.label, size: 13, cls: 'map-label place' });
   });
-  const dots = marks.length ? marks.map((m) => ({ x: m.x, y: m.y, r: rad(12) })) : mapState.places.map((p) => ({ x: p.x, y: p.y, r: rad(Math.min(9 + Math.sqrt(p.sessions.length) * 3.2, 26)) }));
-  mapNames(g, names, k >= 14 ? [] : dots, rad);
+  const dots = marks.length ? marks.map((m) => ({ x: m.x, y: m.y, r: rad(12) })) : visible.map((p) => ({ x: p.x, y: p.y, r: rad(Math.min(9 + Math.sqrt(p.sessions.length) * 3.2, 26)) }));
+  mapNames(g, names, dots, rad);
 }
 
 // Writes the names below, above, right or left of their dots, wherever nothing is in the way; the places come largest first. A name without a free spot is left
@@ -280,7 +283,7 @@ function mapDot(x, y, r, label, place, session, state, extra) {
   }
   const open = () => {
     mapSelect(place, session);
-    if (!session && place.sessions.length > 1 && mapState.k < 14) { mapTip(null); mapFocus(place, 40); }
+    if (place.group) { mapTip(null); mapFocus(place, Math.min(80, mapState.k * 3)); }
   };
   a.addEventListener('click', open);
   a.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
@@ -298,7 +301,7 @@ function mapTip(dot, place, session) {
   if (!dot) { tip.hidden = true; return; }
   const list = session ? [session] : place.sessions, where = [place.city, place.country].filter(Boolean).join(', ') || t('mapUnknown');
   const rows = list.slice(0, 8).map((s) => el('div', { text: `${s.user || '–'} · ${s.device || ''}${session ? ` · ${(s.machine ?? '').split('.')[0]} · ${s.group ?? ''}` : ''}` }));
-  tip.replaceChildren(el('strong', { text: where }), el('div', { class: 'muted', text: place.exact || place.city === '' ? `${list.length} ${mapUnit()}` : `${list.length} ${mapUnit()} · ${t('mapApprox')}` }), ...rows,
+  tip.replaceChildren(el('strong', { text: where }), el('div', { class: 'muted', text: `${list.length} ${mapUnit()} · ${[...new Set(list.map(s => t(s.quality)))].join(', ')}` }), ...rows,
     list.length > 8 ? el('div', { class: 'muted', text: `+${list.length - 8}` }) : '', !session && list.length > 1 ? el('div', { class: 'muted', text: t('mapClickZoom') }) : '');
   tip.hidden = false;
   const host = tip.parentElement.getBoundingClientRect(), r = dot.getBoundingClientRect();
@@ -320,21 +323,29 @@ function mapShowPlace(place, only) {
   close.addEventListener('click', () => mapSelect(null));
   const zoom = el('button', { type: 'button', text: t('mapZoomHere') });
   zoom.addEventListener('click', () => mapFocus(place, 40));
-  box.replaceChildren(close, el('h3', { text: `${place.city ? `${place.city}, ` : ''}${place.country} (${list.length})` }),
-    place.exact ? '' : el('p', { class: 'muted', text: t(place.city ? 'mapApproxCity' : 'mapApproxNone') }), zoom, mapTable(list));
+  box.replaceChildren(close, el('h3', { text: `${[place.city,place.country].filter(Boolean).join(', ')} (${list.length})` }),
+    zoom, mapTable(list));
 }
 
 const mapUnit = () => t(mapState.period === 'live' ? 'mapSessions' : 'mapDevices');
 const mapPlaceText = (s) => [s.city, s.country].filter(Boolean).join(', ') + (s.network && s.network !== s.city ? `${s.city || s.country ? ' · ' : ''}${s.network}` : '');
+function geoDiagnostic(s) {
+  const source = { network: t('geoNetwork'), citrix: 'Citrix', geoip: 'DB-IP', vpn: 'VPN' }[s.source] || '–';
+  const info = el('div', {}, source + ' · ' + t(s.quality || 'mapUnknown'));
+  if (state.caps.admin) info.append(el('small', { text: ' · Citrix: ' + ([s.reportedCity, s.reportedCountry].filter(Boolean).join(', ') || '–') +
+    ' · ' + t('geoNetwork') + ': ' + (s.network || '–') }));
+  return info;
+}
+
 function mapTable(list) {
   const live = mapState.period === 'live', history = (state.mapPeriods?.length ?? 1) > 1;
   const tbl = el('table', { class: 'smalltable' }), head = el('tr');
-  for (const k of ['mapUser', 'mapDevice', 'mapPlace', 'mapWay', 'mapMachine', 'mapGroup', live ? 'mapSince' : 'mapLast', '']) head.append(el('th', { scope: 'col', text: k ? t(k) : '' }));
+  for (const k of ['mapUser', 'mapDevice', 'mapPlace', 'colSource', 'mapWay', 'mapMachine', 'mapGroup', live ? 'mapSince' : 'mapLast', '']) head.append(el('th', { scope: 'col', text: k ? t(k) : '' }));
   tbl.append(el('thead', {}, head));
   const button = (key, who, fn) => { const b = el('button', { type: 'button', text: t(key), 'aria-label': `${t(key)}: ${who}` }); b.addEventListener('click', fn); return b; };
   tbl.append(el('tbody', {}, ...list.map((s) => {
     const pl = mapState.placeOf?.get(s), who = s.user || s.device || '';
-    return el('tr', {}, cell(t('mapUser'), s.user || '–'), cell(t('mapDevice'), s.device || ''), cell(t('mapPlace'), mapPlaceText(s) || '–'), cell(t('mapWay'), wayText(s.way)),
+    return el('tr', {}, cell(t('mapUser'), s.user || '–'), cell(t('mapDevice'), s.device || ''), cell(t('mapPlace'), mapPlaceText(s) || '–'), cell(t('colSource'), geoDiagnostic(s)), cell(t('mapWay'), wayText(s.way)),
       cell(t('mapMachine'), s.machine ? s.machine.split('.')[0] : ''), cell(t('mapGroup'), s.group || ''), cell(t(live ? 'mapSince' : 'mapLast'), s.at ? fmtTime(s.at) : ''),
       el('td', { class: 'rowbtns' }, pl ? button('mapShowOnMap', who, () => { $('map-svg').scrollIntoView({ behavior: 'smooth', block: 'center' }); mapFocus(pl, 40); mapSelect(pl, null); }) : '',
         s.sid && history ? button('mapUserPlaces', who, () => mapShowUser({ sid: s.sid, name: s.user }, true)) : '',
@@ -351,7 +362,7 @@ async function mapShowUser(user, move) {
   if (mapState.user !== mine || state.view !== 'map') return;
   const box = $('map-user'), places = d?.places ?? [], seen = new Set();
   for (const p of places) {
-    const loc = mapLocate(p.country, p.city), key = loc && `${Math.round(loc.x)}|${Math.round(loc.y)}`;
+    const loc = mapLocate(p), key = loc && loc.x + "|" + loc.y;
     if (loc && !seen.has(key)) { seen.add(key); mine.marks.push({ x: loc.x, y: loc.y, label: p.city || p.country }); }
   }
   const close = el('button', { type: 'button', class: 'mapclose', text: '×', title: t('close'), 'aria-label': t('close') });
@@ -419,7 +430,7 @@ function mapWhy(d) {
   box.hidden = d.points.length === 0 || some === 0;
   if (box.hidden) return;
   const longer = none && ['live', '1h', '12h', '24h'].includes(d.period) && (state.mapPeriods?.length ?? 1) > 1;
-  const tips = [d.citrixFields === false ? 'mapWhyNoFields' : 'mapWhyEmpty', longer ? 'mapWhyLonger' : null, !admin && !d.networks ? 'mapWhyNetworks' : null].filter(Boolean);
+  const tips = ['mapUnlocatedHint', longer ? 'mapWhyLonger' : null, !admin && !d.networks ? 'mapWhyNetworks' : null].filter(Boolean);
   box.classList.toggle('strong', none);
   box.replaceChildren(el('strong', { text: t(none ? 'mapWhyNone' : 'mapWhySome', { n: some, m: d.points.length }) }), ...tips.map((k) => el('p', { text: t(k) })), admin ? mapSetup(d.unnamed ?? []) : '');
 }
@@ -475,6 +486,7 @@ async function loadMap() {
   loaded();
   mapInit();
   mapBuild(data);
+  if (data.points.some(p => p.source === 'geoip')) $('geo-credit').hidden = false;
   mapRender();
   mapApply(true);
   // what was chosen before the refresh stays chosen

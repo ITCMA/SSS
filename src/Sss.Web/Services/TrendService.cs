@@ -80,7 +80,6 @@ public sealed class TrendService(SssOptions options, IMonitorClient? monitor, In
                 await RecordFaultsAsync(ct);
                 // one day after the other with a pause, so that nobody notices it on the controller
                 while (await ReadNextDayAsync(ct)) await Task.Delay(TimeSpan.FromSeconds(2), clock, ct);
-                Clean();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex) { log.LogWarning("The figures for the trend could not be collected, next try in an hour: {Error}", ex.Message); }
@@ -392,6 +391,8 @@ public sealed class TrendService(SssOptions options, IMonitorClient? monitor, In
         }
         return result;
     }
+
+    public bool OwnsRetention => !demo && (instances is null || instances.IsFirst());
 
     public void Clean()
     {

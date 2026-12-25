@@ -17,6 +17,17 @@ public class ConfigValidatorTests
     private static string[] Errors(string json) => Check(json).Where(f => f.Level == "error").Select(f => f.Message).ToArray();
     private static string[] Warnings(string json) => Check(json).Where(f => f.Level == "warning").Select(f => f.Message).ToArray();
 
+    [Theory]
+    [InlineData("51", "12", true)]
+    [InlineData("91", "12", false)]
+    [InlineData("51", "-181", false)]
+    [InlineData("51", "null", false)]
+    public void Site_coordinates_are_validated_as_a_pair(string lat, string lon, bool valid)
+    {
+        var json = $$$"""{"Sss":{"Environment":{"Locations":[{"Name":"Branch","Networks":["10.1.0.0/16"],"Latitude":{{{lat}}},"Longitude":{{{lon}}} }] } } }""";
+        Assert.Equal(valid, !Errors(json).Any(e => e.Contains("Latitude")));
+    }
+
     [Fact]
     public void The_defaults_have_no_errors() => Assert.Empty(Errors("{}"));
 

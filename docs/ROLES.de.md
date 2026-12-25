@@ -12,6 +12,8 @@ Jeder, der sich anmelden kann, sieht und beendet **seine eigenen** Sitzungen. Da
 | Auditor | `Sss:Roles:AuditorGroup` | das [Audit-Protokoll](AUDIT.de.md) lesen, auswerten, exportieren und seine Integrität prüfen. Sonst nichts. |
 | Admin | `Sss:Roles:AdminGroup` | der Reiter **Status** (Prüfungen, Delivery Controller, Audit-Ziele, Liste der SSS-Server, wirksame Konfiguration) und der Reiter **Umgebung** ([Client-Versionen und Standorte](ENVIRONMENT.de.md)). |
 
+Nur die ausdrücklich konfigurierte Admin-Gruppe kann den [Konfigurationseditor](CONFIGURATION.de.md) verwenden. Direkte Speicherung, Wiederherstellung und Neustart erfordern zusätzlich die Einrichtung mit `-ConfigEditor`. Der bisherige Statuszugriff ohne Admin-Gruppe bleibt lesend.
+
 ```json
 "Roles": {
   "Level1Group": "CORP\\SSS-Helpdesk-L1",
@@ -30,6 +32,8 @@ Jeder, der sich anmelden kann, sieht und beendet **seine eigenen** Sitzungen. Da
 ## Ticketnummer oder Grund (optional, auf Wunsch Pflicht)
 
 Das Feld oben in der Benutzeransicht nimmt eine Ticketnummer oder einen beliebigen Grund auf; was eingetragen wird, steht im Audit-Protokoll. Standardmäßig ist es **optional**. Mit `Sss:Helpdesk:ReasonRequired` = `true` braucht jede Helpdesk-Aktion, die etwas ändert oder Prozesse und Profile liest, eine **Ticketnummer oder einen Grund**: Abmelden, Nachricht, Prozessliste, Profil, Prozess beenden. SSS prüft den Inhalt nicht (beliebiger Text bis 200 Zeichen), es stellt nur sicher, dass einer da ist, und schreibt ihn in das Audit-Protokoll. Der Helpdesk trägt ihn einmal im Feld oben in der Benutzeransicht ein. Suchen und Sitzungen ansehen braucht keinen. Wieder ausgeschaltet ist er optional.
+
+Beim Abschließen einer Problemmeldung ab Stufe 2 fragt ein eigener Dialog nach der Ticketnummer oder dem Grund. Auch hier gilt `ReasonRequired`. Der Grund steht im Audit-Ereignis `problem-report:done`.
 
 ## Hinweis bei Massenaktionen
 

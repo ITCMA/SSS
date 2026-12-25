@@ -29,13 +29,29 @@ public sealed class Notifier(NotifyOptions options, ILogger<Notifier> log, HttpM
 
     public bool Has(string topic) => Webhooks(topic).Any() || Mail(topic);
 
-    /// <summary>True when at least one destination took the message.</summary>
-    public async Task<bool> SendAsync(Notice n, CancellationToken ct)
+    // Persist only opaque destination IDs. A replacement webhook or recipient must never inherit old reports.
+    private sealed record Destination(string Id, string Name, Func<Task> Send);
+    private IEnumerable<Destination> Destinations(Notice n, CancellationToken ct)
     {
-        var jobs = Webhooks(n.Topic).Select(w => TryAsync($"webhook {(w.Name.Length > 0 ? w.Name : HttpSink.PublicAddress(w.Url))}", () => PostAsync(w, n, ct), ct)).ToList();
-        if (Mail(n.Topic)) jobs.Add(TryAsync($"mail {options.Mail.Host}", () => MailAsync(n, ct), ct));
-        return (await Task.WhenAll(jobs)).Any(ok => ok);
+        static string Id(string key) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        foreach (var w in Webhooks(n.Topic))
+            yield return new(Id("webhook:" + w.Url), $"webhook {(w.Name.Length > 0 ? w.Name : HttpSink.PublicAddress(w.Url))}", () => PostAsync(w, n, ct));
+        if (Mail(n.Topic))
+            yield return new(Id($"mail:{options.Mail.Host}:{options.Mail.Port}:{JsonSerializer.Serialize(options.Mail.To)}"), $"mail {options.Mail.Host}", () => MailAsync(n, ct));
     }
+
+    public string[] ReportTargets() => Destinations(new("reports", "", "", [], []), default).Select(d => d.Id).Distinct().ToArray();
+
+    public async Task<string[]> RetryReportsAsync(Notice n, string[] pending, CancellationToken ct)
+    {
+        var jobs = Destinations(n, ct).DistinctBy(d => d.Id).Where(d => pending.Contains(d.Id))
+            .Select(async d => (d.Id, Ok: await TryAsync(d.Name, d.Send, ct)));
+        return (await Task.WhenAll(jobs)).Where(x => !x.Ok).Select(x => x.Id).ToArray();
+    }
+
+    /// <summary>True when at least one destination took the message.</summary>
+    public async Task<bool> SendAsync(Notice n, CancellationToken ct) =>
+        (await Task.WhenAll(Destinations(n, ct).Select(d => TryAsync(d.Name, d.Send, ct)))).Any(ok => ok);
 
     private async Task<bool> TryAsync(string name, Func<Task> send, CancellationToken ct)
     {
