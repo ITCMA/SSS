@@ -55,6 +55,12 @@ public sealed class SssOptions
     /// <summary>"Report a problem" for users.</summary>
     public ReportOptions Reports { get; set; } = new();
 
+    /// <summary>Allow the portal to edit only the protected managed configuration layer under DataDirectory.</summary>
+    public bool ManagedConfigEditor { get; set; }
+
+    /// <summary>Allow an administrator to compare the installed version with the latest stable GitHub release on request.</summary>
+    public bool OnlineReleaseCheck { get; set; }
+
     /// <summary>Maximum number of protected configuration versions retained by the web editor (1–50).</summary>
     public int ConfigHistoryLimit { get; set; } = 10;
 

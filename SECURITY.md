@@ -52,3 +52,16 @@ See also the [threat model](docs/THREAT-MODEL.md).
 - The audit log is a plain file. It is not tamper-proof against someone with administrator rights on the server.
 - Users can see which of their own sessions run on which machine. No other users' data is exposed.
 - Behind a reverse proxy the recorded client IP is the proxy's address.
+
+
+## Release maintenance
+
+The weekly **Dependency and runtime security** workflow audits direct and transitive NuGet dependencies. It also checks the runtime packs actually bundled in the latest stable Windows download against Microsoft's release metadata, and fails if a security patch is missing or the release channel is unsupported. Review any failure before building a patched release. [NuGet auditing](https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages) · [.NET release metadata](https://github.com/dotnet/core/tree/main/release-notes/schemas)
+
+The repository includes an optional Authenticode preparation script. Run it on Windows after publishing, on a fresh extracted staging directory, with Windows SDK SignTool and an authorized code-signing certificate in the current user's certificate store. Point the script at your RFC 3161 timestamp service.
+
+```powershell
+.\scripts\Sign-SssPackage.ps1 -PackageFolder .\dist\sss -Thumbprint $thumbprint -TimestampUrl $timestampService
+```
+
+The script verifies the signer and timestamp for each SSS executable, assembly and included PowerShell script. Microsoft runtime binaries and third-party libraries keep their existing signatures. If signing fails, discard the staging copy and start again. Create the final ZIP, SHA-256 checksum and build-provenance attestation after signing. The standard GitHub release job does not require certificate credentials. [Windows SDK SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)

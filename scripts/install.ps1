@@ -80,12 +80,16 @@ param(
     [switch]$Update,
     [switch]$Uninstall,
     [switch]$ConfigEditor,
+    [switch]$ManagedConfigEditor,
     [switch]$SkipSmokeTest,
     [switch]$HealthEndpoint,
     [switch]$MetricsEndpoint
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ManagedConfigEditor -and (-not $Update -or $ConfigEditor)) {
+    throw 'Use -ManagedConfigEditor with -Update on an existing installation. Select only one editor mode.'
+}
 function Step($m) { Write-Host "==> $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "    $m" -ForegroundColor Green }
 function Warn($m) { Write-Host "    WARNING: $m" -ForegroundColor Yellow }
@@ -193,6 +197,12 @@ $mirror = @('/MIR', '/XJ', '/R:2', '/W:2', '/XF', 'sss.config.json', 'sss.local.
 $statePath = Join-Path $PhysicalPath 'data'
 if ($Update -and -not $WhatIfPreference) {
     $packageChecker = Join-Path $SourcePath 'Sss.Web.exe'
+    if ($ConfigEditor -or $ManagedConfigEditor) {
+        $mode = & $packageChecker --config-editor-mode $PhysicalPath
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot determine configuration editor mode.' }
+        if ($ManagedConfigEditor -and $mode -ne 'managed') { throw 'Set Sss:ManagedConfigEditor to true in the existing configuration first.' }
+        if ($ConfigEditor -and $mode -eq 'managed') { throw 'Use -ManagedConfigEditor when managed mode is enabled.' }
+    }
     $effectiveState = & $packageChecker --config-data-directory $PhysicalPath
     if ($LASTEXITCODE -ne 0 -or -not $effectiveState) { throw 'Cannot determine the effective SSS data directory before update.' }
     $statePath = [string]$effectiveState
@@ -275,7 +285,7 @@ $configPath = Join-Path $PhysicalPath 'sss.config.json'
 if ($Update) {
     if (-not $deploymentStarted -and -not $WhatIfPreference) { return }
     Ok 'Update mode: configuration, app pool and permissions stay unchanged'
-    if ($PSCmdlet.ShouldProcess($AppPoolName, 'Restart app pool')) { Restart-WebAppPool -Name $AppPoolName }
+    if (-not $ManagedConfigEditor -and $PSCmdlet.ShouldProcess($AppPoolName, 'Restart app pool')) { Restart-WebAppPool -Name $AppPoolName }
 }
 elseif (-not (Test-Path $configPath)) {
     if ($PSCmdlet.ShouldProcess($configPath, 'Write starter configuration')) {
@@ -424,13 +434,20 @@ if ($identity -and $PSCmdlet.ShouldProcess($PhysicalPath, 'Restrict configuratio
     Ok 'Configuration, logs and data: no longer readable by every local user'
 }
 
-if ($ConfigEditor -and $PSCmdlet.ShouldProcess($PhysicalPath, 'Allow the SSS identity to replace existing configuration files')) {
+if (($ConfigEditor -or $ManagedConfigEditor) -and $PSCmdlet.ShouldProcess($PhysicalPath, 'Set configuration editor permissions')) {
     if (-not $identity) { throw 'Cannot determine the application pool identity.' }
     $checker = Join-Path $PhysicalPath 'Sss.Web.exe'
     $editorData = & $checker --config-data-directory
     if ($LASTEXITCODE -ne 0 -or -not $editorData) { throw 'Cannot determine Sss:DataDirectory for the editor.' }
-    $folders = @(Join-Path $editorData 'config-editor')
-    if ([IO.Path]::GetPathRoot($editorData) -ine [IO.Path]::GetPathRoot($PhysicalPath)) { $folders += $PhysicalPath.TrimEnd('\') + '.editor-stage' }
+    $folders = @(
+        if ($ManagedConfigEditor) {
+            Join-Path $editorData 'config-editor-managed'
+            Join-Path $editorData 'config'
+        } else {
+            Join-Path $editorData 'config-editor'
+        }
+    )
+    if (-not $ManagedConfigEditor -and [IO.Path]::GetPathRoot($editorData) -ine [IO.Path]::GetPathRoot($PhysicalPath)) { $folders += $PhysicalPath.TrimEnd('\') + '.editor-stage' }
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
     $admins = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
@@ -446,17 +463,33 @@ if ($ConfigEditor -and $PSCmdlet.ShouldProcess($PhysicalPath, 'Allow the SSS ide
         if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'An editor directory is a reparse point.' }
         Set-Acl -LiteralPath $folder -AclObject $acl
     }
+    if ($ManagedConfigEditor) {
+        $managedFile = Join-Path $editorData 'config\sss.managed.json'
+        if ((Get-Item -LiteralPath $managedFile -Force -ErrorAction SilentlyContinue).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'The managed configuration file is a reparse point.'
+        }
+        if (-not (Test-Path -LiteralPath $managedFile)) {
+            [IO.File]::WriteAllText($managedFile, '{"Sss":{}}', (New-Object Text.UTF8Encoding($false)))
+        }
+        & icacls $managedFile /reset | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot set managed configuration file permissions.' }
+    }
+    $fileRight = if ($ManagedConfigEditor) { 'R' } else { 'M' }
     foreach ($name in 'sss.config.json', 'sss.local.json') {
         $file = Join-Path $PhysicalPath $name
         if (Test-Path -LiteralPath $file) {
-            & icacls $file /grant:r "${identity}:M" | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Cannot grant modify on $name" }
+            & icacls $file /grant:r "${identity}:$fileRight" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Cannot set edit-mode permissions on $name" }
         }
     }
 }
 
 $httpsBinding = Get-WebBinding -Name $SiteName -Protocol 'https' -ErrorAction SilentlyContinue
 if (-not $Update -and -not $httpsBinding) { Warn "Site '$SiteName' has no HTTPS binding. Publish SSS over HTTPS only (the CSRF cookie is Secure)." }
+
+if ($ManagedConfigEditor -and $PSCmdlet.ShouldProcess($AppPoolName, 'Restart app pool with managed configuration')) {
+    if ((Get-WebAppPoolState -Name $AppPoolName).Value -eq 'Started') { Restart-WebAppPool -Name $AppPoolName }
+}
 
 if ($PSCmdlet.ShouldProcess($AppPoolName, 'Start app pool')) {
     if ((Get-WebAppPoolState -Name $AppPoolName).Value -ne 'Started') { Start-WebAppPool -Name $AppPoolName }

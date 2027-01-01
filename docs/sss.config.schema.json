@@ -1291,6 +1291,16 @@
           },
           "additionalProperties": false
         },
+        "ManagedConfigEditor": {
+          "description": "Allow the portal to edit only the protected managed configuration layer under DataDirectory.",
+          "type": "boolean",
+          "default": false
+        },
+        "OnlineReleaseCheck": {
+          "description": "Allow an administrator to compare the installed version with the latest stable GitHub release on request.",
+          "type": "boolean",
+          "default": false
+        },
         "ConfigHistoryLimit": {
           "description": "Maximum number of protected configuration versions retained by the web editor (1–50).",
           "type": "integer",

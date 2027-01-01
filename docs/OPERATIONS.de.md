@@ -60,6 +60,12 @@ Der Reiter **Status** (nur Helpdesk-Mitglieder) führt dieselben Prüfungen wie 
 
 Die API dahinter ist `GET /api/helpdesk/status` (nur Helpdesk).
 
+### Betriebsübersicht und Sicherheitsstatus
+
+Die Statusseite zeigt zuletzt als erreichbar beobachtete Controller, ungeprüfte Controller, Meldungen mit ausstehenden Zustellungen und die Ergebnisse der Bereinigung. Die Zustellzahl wird bis zu 30 Sekunden zwischengespeichert. **Citrix-Verbindungsdiagnose** trennt Prüfabfragen von regulären Broker-Sitzungsabfragen und Monitor-OData-Requests. Mittelwert, Maximum und P95 der regulären Abfragen beruhen auf erfolgreichen Messungen der letzten fünf Minuten. Fehler und Zeitüberschreitungen werden separat gezählt.
+
+**Sicherheitsstatus** prüft unter anderem die effektive Schreibbarkeit der Konfigurationsdateien und die Windows-ACL des Sicherungsordners. Die Audit-Stichprobe prüft die lokalen Ketten der letzten sieben Tage bis 32 MiB Gesamtumfang. Dateien mit paralleler Änderung, verweigertem Zugriff oder über dem Größenlimit erscheinen als übersprungen. Null geprüfte Dateien ist kein Prüfbeleg. Das Diagnose-JSON enthält nur freigegebene Betriebsparameter, Statussummen und Messwerte. Die Exportvorschau zeigt den exakten Downloadinhalt.
+
 ## Health-Probe für Load Balancer
 
 `GET /<Anwendung>/healthz` ist ein kleiner Endpunkt für Load Balancer, NetScaler/ADC-Monitore und Verfügbarkeitsprüfungen.

@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Caching.Memory;
 using Sss.Web;
 using Sss.Web.Audit;
 using Sss.Web.Citrix;
@@ -17,7 +18,7 @@ using Sss.Web.Providers;
 using Sss.Web.Services;
 
 // "Sss.Web.exe --check-config [file]" validates the configuration and exits without starting the web server.
-if (args.Length > 0 && args[0] is "--check-config" or "--rollout-check" or "--config-data-directory") Environment.Exit(ConfigCli.Run(args, Console.Out));
+if (args.Length > 0 && args[0] is "--check-config" or "--rollout-check" or "--config-data-directory" or "--config-editor-mode") Environment.Exit(ConfigCli.Run(args, Console.Out));
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -25,6 +26,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddJsonFile("sss.config.json", optional: true, reloadOnChange: false);
 // Settings that belong to one server only (paths, a local bootstrap controller ...); sss.config.json stays identical on all servers.
 builder.Configuration.AddJsonFile("sss.local.json", optional: true, reloadOnChange: false);
+ManagedConfiguration.Add(builder.Configuration, builder.Environment.ContentRootPath);
 
 // ---------------------------------------------------------------------------------------------
 // Configuration checks: fail at startup instead of running in an unsafe or unusable state
@@ -49,6 +51,15 @@ var dataDir = Path.GetFullPath(options.DataDirectory, builder.Environment.Conten
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton<IConfigurationRoot>(builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<CitrixRequestMetrics>();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton(sp => new ReleaseCheck(new HttpClient(new SocketsHttpHandler
+{
+    AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+})
+{
+    Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 2 * 1024 * 1024
+}, sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton(new QualityEvaluator(options.Quality));
 
 if (mockProvider)
@@ -85,7 +96,7 @@ else
             {
                 BaseAddress = cloud.MonitorBase,
                 Timeout = TimeSpan.FromSeconds(Math.Max(citrix.RequestTimeoutSeconds, 30)),
-            }, citrix, null));
+            }, citrix, null, sp.GetRequiredService<CitrixRequestMetrics>()));
         builder.Services.AddSingleton<IBrokerClient>(sp => new CloudBrokerClient(sp.GetRequiredService<IMonitorClient>()));
     }
     else
@@ -111,7 +122,7 @@ else
                 {
                     BaseAddress = ODataMonitorClient.BuildBaseAddress(citrix),
                     Timeout = TimeSpan.FromSeconds(citrix.RequestTimeoutSeconds),
-                }, citrix, controllerDirectory));
+                }, citrix, controllerDirectory, sp.GetRequiredService<CitrixRequestMetrics>()));
         }
     }
 
@@ -903,31 +914,34 @@ async Task<StatusCheck[]> AdminChecks(HttpContext http, StatusService svc, Reten
 
 hd.MapGet("/status", AdminChecks).RequireCap(Cap.Admin);
 hd.MapGet("/connectivity", (StatusService status) => Results.Ok(status.Connectivity())).RequireCap(Cap.Admin);
+hd.MapGet("/connectivity/requests", (CitrixRequestMetrics metrics) => Results.Ok(metrics.Snapshot())).RequireCap(Cap.Admin);
+hd.MapGet("/operations-summary", (StatusService status, ReportService reports, RetentionService retention,
+    Microsoft.Extensions.Caching.Memory.IMemoryCache cache) =>
+{
+    var delivery = cache.GetOrCreate("queued-report-count", entry =>
+    {
+        entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30);
+        return reports.Enabled ? reports.List().Count(report => report.Queued) : (int?)null;
+    });
+    return Results.Ok(new { controllers = status.ControllerAvailability(), pendingReports = delivery,
+        retention = retention.Summary() });
+}).RequireCap(Cap.Admin);
+hd.MapGet("/security", (AuditLog log) => Results.Ok(new
+{
+    configuration = configEditor.Security(),
+    audit = AdminSecurity.AuditIntegrity(log.Stream, TimeProvider.System.GetUtcNow())
+})).RequireCap(Cap.Admin);
+hd.MapGet("/updates", () => Results.Ok(new { online = options.OnlineReleaseCheck && !string.IsNullOrWhiteSpace(options.Roles.AdminGroup) })).RequireCap(Cap.Admin);
+hd.MapPost("/updates/check", async (ReleaseCheck releases, CancellationToken ct) =>
+{
+    if (!options.OnlineReleaseCheck || string.IsNullOrWhiteSpace(options.Roles.AdminGroup)) return Results.NotFound();
+    return await releases.LatestAsync(ct) is { } current ? Results.Ok(current) : Results.StatusCode(503);
+}).RequireCap(Cap.Admin);
 hd.MapGet("/diagnostics", async (HttpContext http, StatusService status, RetentionService retention,
-    OfflineCity db, CancellationToken ct) =>
+    OfflineCity db, CitrixRequestMetrics metrics, CancellationToken ct) =>
 {
     var checks = await AdminChecks(http, status, retention, db, ct);
-    var editor = string.IsNullOrWhiteSpace(options.Roles.AdminGroup) ? null : configEditor.State();
-    return Results.Ok(new
-    {
-        version = AppInfo.Version, generated = DateTimeOffset.UtcNow, status.StartedUtc,
-        runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
-        windows = OperatingSystem.IsWindows(), https = http.Request.IsHttps,
-        checks = checks.GroupBy(c => c.Id).ToDictionary(g => g.Key, g => new
-        {
-            ok = g.Count(c => c.Ok == true), warning = g.Count(c => c.Ok == null), failed = g.Count(c => c.Ok == false)
-        }),
-        configuration = new
-        {
-            provider = mockProvider ? "Mock" : "Citrix", options.RefreshSeconds,
-            options.Citrix.Workers, options.Citrix.RequestTimeoutSeconds, options.Citrix.Monitor.UseHttps,
-            options.Environment.OfflineGeoIp, trendRetentionDays = options.Trend.RetentionDays, reportRetentionDays = options.Reports.RetentionDays
-        },
-        geo = new { db.Status, db.BuiltUtc, db.Lookups, db.Hits },
-        retention = retention.Checks.Select(c => new { store = c.Label, c.Ok, lastSuccess = c.Ok == true ? c.Detail : null }),
-        configurationStatus = editor?.Status, lastConfigurationBackup = editor?.History.FirstOrDefault()?.At,
-        connectivity = status.Connectivity()
-    });
+    return Results.Ok(DiagnosticExport.Create(options, checks, TimeProvider.System.GetUtcNow(), http.Request.IsHttps, db, metrics));
 }).RequireCap(Cap.Admin);
 hd.MapGet("/release-notes", () =>
 {

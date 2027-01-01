@@ -64,6 +64,7 @@ public static partial class EffectiveConfig
     }
 
     private static string Name(IConfigurationProvider p) =>
+        p is ManagedConfiguration.Provider ? ManagedConfiguration.FileName :
         p is FileConfigurationProvider { Source: { } s } && !string.IsNullOrEmpty(s.Path) ? System.IO.Path.GetFileName(s.Path)
             : p.GetType().Name.Replace("ConfigurationProvider", "");
 }

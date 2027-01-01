@@ -54,6 +54,17 @@ public sealed class StatusService(
         }
     }
 
+    public object ControllerAvailability()
+    {
+        var current = controllers?.All.Select(c => controllers.HealthOf(c.Name)).ToArray() ?? [];
+        return new
+        {
+            total = current.Length,
+            reachable = current.Count(h => h.LastOk is not null && (h.LastFail is null || h.LastOk >= h.LastFail)),
+            unreachable = current.Count(h => h.LastFail is not null && (h.LastOk is null || h.LastFail > h.LastOk))
+        };
+    }
+
     /// <summary>Cheap and cached for 10 s, so a load balancer polling often does not load the Delivery Controller.</summary>
     public string LastStatus => _health?.Status ?? "ok";
 

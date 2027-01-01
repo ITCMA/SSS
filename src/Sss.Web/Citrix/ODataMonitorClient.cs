@@ -1,3 +1,4 @@
+using Sss.Web.Services;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
@@ -173,7 +174,7 @@ public interface IMonitorClient
     Task PingAsync(CancellationToken ct);
 }
 
-public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions options, ControllerDirectory? directory = null) : IMonitorClient
+public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions options, ControllerDirectory? directory = null, CitrixRequestMetrics? requests = null) : IMonitorClient
 {
     [GeneratedRegex(@"^S-1-\d+(-\d+)+$")] private static partial Regex SidRegex();
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]{0,63}$")] private static partial Regex FieldRegex();
@@ -818,7 +819,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         return directory!.Order().Select(n => (new Uri($"{scheme}://{n}/Citrix/Monitor/OData/v4/Data/"), (string?)n)).ToList();
     }
 
-    private async Task<(JsonDocument Doc, Uri Base)> GetJsonWithBaseAsync(string relative, CancellationToken ct)
+    private async Task<(JsonDocument Doc, Uri Base)> GetJsonWithBaseAsync(string relative, CancellationToken ct, bool probe = false)
     {
         var bases = Candidates();
         ProviderUnavailableException? last = null;
@@ -828,7 +829,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
             var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                var doc = await GetJsonAsync(new Uri(bases[i].Uri, relative), ct);
+                var doc = await GetJsonAsync(new Uri(bases[i].Uri, relative), ct, probe);
                 Volatile.Write(ref _active, i);
                 if (bases[i].Controller is { } ok) directory!.RecordSuccess(ok, sw.Elapsed.TotalMilliseconds);
                 return (doc, bases[i].Uri);
@@ -842,8 +843,9 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
         throw last!;
     }
 
-    private async Task<JsonDocument> GetJsonAsync(Uri uri, CancellationToken ct)
+    private async Task<JsonDocument> GetJsonAsync(Uri uri, CancellationToken ct, bool probe = false)
     {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, uri);
@@ -852,15 +854,24 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
             if (!resp.IsSuccessStatusCode)
                 throw new ProviderUnavailableException($"Monitor OData returned {(int)resp.StatusCode} for {uri.AbsolutePath}.");
             await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-            return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            if (!probe) requests?.Record("monitor", sw, true);
+            return doc;
         }
         catch (HttpRequestException ex)
         {
+            if (!probe && !ct.IsCancellationRequested) requests?.Record("monitor", sw, false);
             throw new ProviderUnavailableException("Monitor OData not reachable: " + ex.Message, ex);
         }
-        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
+            if (!probe) requests?.Record("monitor", sw, false, true);
             throw new ProviderUnavailableException("Monitor OData timed out.", ex);
+        }
+        catch (Exception ex) when (ex is ProviderUnavailableException or JsonException or IOException)
+        {
+            if (!probe && !ct.IsCancellationRequested) requests?.Record("monitor", sw, false);
+            throw;
         }
     }
 
@@ -943,7 +954,7 @@ public sealed partial class ODataMonitorClient(HttpClient http, CitrixOptions op
 
     public async Task PingAsync(CancellationToken ct)
     {
-        using var _ = await GetJsonAsync("Users?$select=Id&$top=1", ct);
+        using var _ = (await GetJsonWithBaseAsync("Users?$select=Id&$top=1", ct, probe: true)).Doc;
     }
 
     public async Task<SessionDetails?> GetDetailsAsync(string userSid, string sessionKey, bool full, CancellationToken ct)

@@ -60,6 +60,12 @@ The **Status** tab (helpdesk members only) runs the same checks as `Test-SssSetu
 
 The API behind it is `GET /api/helpdesk/status` (helpdesk only).
 
+### Operations and security status
+
+Status shows controllers last observed reachable, untested controllers, reports with pending delivery and cleanup results. The pending count is cached for up to 30 seconds. **Citrix connectivity** separates health probes from regular Broker session reads and Monitor OData requests. Mean, maximum and p95 for regular requests use successful samples from the last five minutes. Errors and timeouts are counted separately.
+
+**Security status** checks effective configuration write access and the Windows ACL on the backup directory. The audit sample checks local chains from the last seven days up to a combined 32 MiB. Files that change mid-check, exceed the budget or cannot be read are counted as skipped. An empty sample provides no integrity evidence. Diagnostic JSON exports allowlisted settings and aggregate check and request statistics. The preview shows the exact download contents.
+
 ## Health probe for load balancers
 
 `GET /<application>/healthz` is a small endpoint for load balancers, NetScaler/ADC monitors and uptime checks.

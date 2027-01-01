@@ -27,7 +27,7 @@ internal sealed class PowerShellWorker(CitrixOptions options, string scriptPath,
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 Kill();
-                throw new ProviderUnavailableException("Citrix worker timed out.");
+                throw new ProviderUnavailableException("Citrix worker timed out.", new TimeoutException());
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {

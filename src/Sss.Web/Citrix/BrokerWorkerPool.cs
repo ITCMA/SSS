@@ -4,6 +4,7 @@ using System.Text.Json;
 using Sss.Web.Models;
 using System.Text.RegularExpressions;
 using Sss.Web.Providers;
+using Sss.Web.Services;
 
 namespace Sss.Web.Citrix;
 
@@ -25,8 +26,11 @@ public sealed partial class BrokerWorkerPool : IBrokerClient, IHostedService, ID
 
     private readonly ControllerDirectory _controllers;
 
-    public BrokerWorkerPool(CitrixOptions options, ILogger<BrokerWorkerPool> log, ControllerDirectory? controllers = null)
+    private readonly CitrixRequestMetrics? _requests;
+
+    public BrokerWorkerPool(CitrixOptions options, ILogger<BrokerWorkerPool> log, ControllerDirectory? controllers = null, CitrixRequestMetrics? requests = null)
     {
+        _requests = requests;
         _options = options;
         _log = log;
         // The names end up on the PowerShell command line; the directory and the worker validate them again.
@@ -61,7 +65,18 @@ public sealed partial class BrokerWorkerPool : IBrokerClient, IHostedService, ID
         request["controllers"] = _controllers.Order();   // the order decides which controller is asked first (load balancing)
         var timed = TimedOps.Contains(request["op"] as string ?? "");
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        try { return await worker!.RequestAsync(request, ct, timeoutSeconds, root => Observe(root, timed ? sw.Elapsed.TotalMilliseconds : null)); }
+        var record = request["op"] is "list" or "listall";
+        try
+        {
+            var result = await worker!.RequestAsync(request, ct, timeoutSeconds, root => Observe(root, timed ? sw.Elapsed.TotalMilliseconds : null));
+            if (record) _requests?.Record("broker", sw, true);
+            return result;
+        }
+        catch (ProviderUnavailableException ex) when (record)
+        {
+            _requests?.Record("broker", sw, false, ex.InnerException is TimeoutException);
+            throw;
+        }
         finally { _free.Enqueue(worker!); _slots.Release(); }
     }
 

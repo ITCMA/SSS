@@ -21,16 +21,22 @@ public sealed class ConfigEditor
     private readonly IDataProtector protector;
     private readonly List<EditField> fields = [];
     private readonly object gate = new();
-    private static readonly string[] Files = ["sss.config.json", "sss.local.json"];
+    private readonly string[] files;
+    private readonly string? managedPath;
+    private const string SharedFile = "sss.config.json", LocalFile = "sss.local.json";
+    private string PathFor(string file) => file == ManagedConfiguration.FileName ? managedPath! : Path.Combine(root, file);
+    private bool EditableTarget(string file) => managedPath is null ? files.Contains(file) : file == ManagedConfiguration.FileName;
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
     public ConfigEditor(string directory, bool dev, SssOptions options, IConfigurationRoot config, IDataProtectionProvider protection, string? auditDirectory = null)
     {
         root = directory;
         this.auditDirectory = auditDirectory;
+        managedPath = options.ManagedConfigEditor ? ManagedConfiguration.PathFor(root, options.DataDirectory) : null;
+        files = managedPath is null ? [SharedFile, LocalFile] : [SharedFile, LocalFile, ManagedConfiguration.FileName];
         historyLimit = Math.Clamp(options.ConfigHistoryLimit, 1, 50);
         retentionDays = Math.Clamp(options.ConfigBackupRetentionDays, 1, 365);
-        store = Path.Combine(Path.GetFullPath(options.DataDirectory, root), "config-editor");
+        store = Path.Combine(Path.GetFullPath(options.DataDirectory, root), options.ManagedConfigEditor ? "config-editor-managed" : "config-editor");
         stage = Path.GetPathRoot(store)!.Equals(Path.GetPathRoot(root), StringComparison.OrdinalIgnoreCase)
             ? store : Path.TrimEndingDirectorySeparator(root) + ".editor-stage";
         protector = protection.CreateProtector("Sss.ConfigEditor.v1", root);
@@ -63,17 +69,30 @@ public sealed class ConfigEditor
             or "Audit:RetentionDays" or "ConfigHistoryLimit" or "ConfigBackupRetentionDays"
             or "Trend:Enabled" or "Trend:RetentionDays" or "Trend:FailuresWarn"
             or "Alerts:Enabled" or "Alerts:CheckSeconds" or "Alerts:ConfirmMinutes" or "Alerts:Kinds" or "Alerts:MinLogons" or "Alerts:FailuresPerHour")) return;
+        if (managedPath is not null)
+        {
+            if (!ManagedConfiguration.Allows(path)) return;
+            var explicitValue = configuration.Providers.OfType<ManagedConfiguration.Provider>().Any(p => p.TryGet("Sss:" + path, out _));
+            var fieldSchema = JsonNode.Parse(schema.GetRawText())!.AsObject();
+            if (ManagedConfiguration.Bounds(path) is { } bounds)
+            {
+                fieldSchema["minimum"] = bounds.Min;
+                fieldSchema["maximum"] = bounds.Max;
+            }
+            fields.Add(new(path, ManagedConfiguration.FileName, value, JsonSerializer.SerializeToElement(fieldSchema), defaults, explicitValue));
+            return;
+        }
         var key = "Sss:" + path;
         var sources = configuration.Providers.Where(p => p.TryGet(key, out _) || p.GetChildKeys([], key).Any()).ToList();
         var last = sources.LastOrDefault();
         if (last != null && last is not FileConfigurationProvider) return;
         if (value.ValueKind == JsonValueKind.Array && sources.Count > 1) return;
         var source = last is FileConfigurationProvider fp ? Path.GetFileName(fp.Source.Path) : null;
-        if (source is not null && !Files.Contains(source) && source is not ("appsettings.json" or "appsettings.Development.json")) return;
-        fields.Add(new(path, source == Files[1] ? Files[1] : Files[0], value, schema.Clone(), defaults, Files.Contains(source)));
+        if (source is not null && !files.Contains(source) && source is not ("appsettings.json" or "appsettings.Development.json")) return;
+        fields.Add(new(path, source == LocalFile ? LocalFile : SharedFile, value, schema.Clone(), defaults, files.Contains(source)));
     }
 
-    private string Revision() => string.Join("-", Files.Select(f => Path.Combine(root, f)).Select(p =>
+    private string Revision() => string.Join("-", files.Select(PathFor).Select(p =>
         File.Exists(p) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(p))) : "none"));
     private string Backup => Path.Combine(store, "previous.bin");
     private static bool Redirected(string path) => new FileInfo(path).LinkTarget is not null ||
@@ -129,14 +148,25 @@ public sealed class ConfigEditor
             .OrderByDescending(f => f.LastWriteTimeUtc)
         : [];
 
+    public object Security()
+    {
+        var resources = State().Resources;
+        return new
+        {
+            mode = managedPath is null ? "legacy" : "managed", resources,
+            backupAcl = AdminSecurity.ConfigurationAccess(store, directory: true),
+            fileAcls = files.ToDictionary(file => file, file => AdminSecurity.ConfigurationAccess(PathFor(file)))
+        };
+    }
+
     public EditorState State()
     {
         lock (gate)
         {
-            var resources = Files.ToDictionary(file => file, file => FileStatus(Path.Combine(root, file)));
+            var resources = files.ToDictionary(file => file, file => FileStatus(PathFor(file)));
             resources["backup"] = ProbeDirectory(store) && !Redirected(Backup) &&
                 (!File.Exists(Backup) || FileStatus(Backup) == "ready") ? "ready" : "readonly";
-            if (stage != store) resources["stage"] = ProbeDirectory(stage) ? "ready" : "readonly";
+            if (managedPath is null && stage != store) resources["stage"] = ProbeDirectory(stage) ? "ready" : "readonly";
             resources["audit"] = auditDirectory is null || ProbeDirectory(auditDirectory) ? "ready" : "readonly";
             try { protector.Unprotect(protector.Protect(new byte[] { 1 })); resources["keys"] = "ready"; }
             catch (Exception ex) when (BadFile(ex)) { resources["keys"] = "readonly"; }
@@ -171,8 +201,8 @@ public sealed class ConfigEditor
                 }
             }
             catch (Exception ex) when (BadFile(ex)) { status = "invalid"; }
-            return new(rev, rev != active, resources.Values.Skip(Files.Length).All(x => x == "ready") &&
-                Files.Any(x => resources[x] == "ready"), backupUtc, fields, status, resources, history);
+            return new(rev, rev != active, resources.Values.Skip(files.Length).All(x => x == "ready") &&
+                files.Any(x => EditableTarget(x) && resources[x] == "ready"), backupUtc, fields, status, resources, history);
         }
     }
 
@@ -205,7 +235,7 @@ public sealed class ConfigEditor
     {
         if (!Directory.Exists(store) || Redirected(store)) throw new EditFailure("readonly");
         var path = Path.Combine(store, "editor.lock");
-        foreach (var item in Files.Select(f => Path.Combine(root, f)).Append(store).Append(Backup).Append(path))
+        foreach (var item in files.Select(PathFor).Append(store).Append(Backup).Append(path))
         {
             var attributes = new FileInfo(item).Attributes;
             if (attributes != (FileAttributes)(-1) && attributes.HasFlag(FileAttributes.ReparsePoint))
@@ -218,7 +248,7 @@ public sealed class ConfigEditor
     private record Snapshot(string Revision, string Target, byte[] Previous, string? Id = null, string? Actor = null, string[]? Keys = null);
     private void Replace(string destination, byte[] bytes, string revision)
     {
-        var tempDir = Files.Contains(Path.GetFileName(destination)) ? stage : store;
+        var tempDir = destination == managedPath ? Path.GetDirectoryName(destination)! : files.Contains(Path.GetFileName(destination)) ? stage : store;
         if (Redirected(tempDir)) throw new EditFailure("readonly");
         var temp = Path.Combine(tempDir, Path.GetRandomFileName());
         try
@@ -268,7 +298,8 @@ public sealed class ConfigEditor
         foreach (var provider in configuration.Providers)
         {
             var name = provider is FileConfigurationProvider fp ? Path.GetFileName(fp.Source.Path) : null;
-            if (Files.Contains(name))
+            if (provider is ManagedConfiguration.Provider) continue;
+            if (files.Contains(name))
             {
                 AddFile(name!);
                 continue;
@@ -280,7 +311,7 @@ public sealed class ConfigEditor
                     return KeyValuePair.Create(k, value);
                 }));
         }
-        foreach (var name in Files) AddFile(name);
+        foreach (var name in files) AddFile(name);
         using var config = (ConfigurationRoot)builder.Build();
         var section = config.GetSection("Sss");
         var options = section.Get<SssOptions>() ?? new SssOptions();
@@ -290,7 +321,12 @@ public sealed class ConfigEditor
         void AddFile(string name)
         {
             if (!loaded.Add(name)) return;
-            var path = Path.Combine(root, name);
+            var path = PathFor(name);
+            if (name == ManagedConfiguration.FileName)
+            {
+                builder.Add(ManagedConfiguration.ValidatedSource(name == target ? candidate! : ManagedConfiguration.Read(path)));
+                return;
+            }
             if (Redirected(path)) throw new EditFailure("readonly");
             if (name == target) builder.AddJsonStream(new MemoryStream(candidate!));
             else if (File.Exists(path)) builder.AddJsonStream(new MemoryStream(File.ReadAllBytes(path)));
@@ -303,11 +339,11 @@ public sealed class ConfigEditor
         {
             if (Revision() != revision) throw new EditFailure("conflict");
             var snapshot = FindSnapshot(id);
-            if (!Files.Contains(snapshot.Target)) throw new EditFailure("backup");
+            if (!EditableTarget(snapshot.Target)) throw new EditFailure("backup");
             var before = Document(snapshot.Previous);
             var other = otherId is null ? null : FindSnapshot(otherId);
             if (other is not null && other.Target != snapshot.Target) throw new EditFailure("mixed");
-            var current = Document(other?.Previous ?? File.ReadAllBytes(Path.Combine(root, snapshot.Target)));
+            var current = Document(other?.Previous ?? File.ReadAllBytes(PathFor(snapshot.Target)));
             return (snapshot.Keys ?? []).Concat(other?.Keys ?? []).Distinct().Where(k => fields.Any(f => f.Path == k)).Select(k =>
             {
                 var old = ValueAt(before, k);
@@ -357,7 +393,7 @@ public sealed class ConfigEditor
             if (action == "validate-external")
             {
                 ValidateCandidate(null, null);
-                return string.Join(", ", Files);
+                return string.Join(", ", files);
             }
 
             string target;
@@ -368,10 +404,10 @@ public sealed class ConfigEditor
             {
                 if (!File.Exists(Backup)) throw new EditFailure("backup");
                 var backup = edit.Snapshot is { } id && action == "restore" ? FindSnapshot(id) : ReadSnapshot(Backup);
-                if (!Files.Contains(backup.Target)) throw new EditFailure("backup");
+                if (!EditableTarget(backup.Target)) throw new EditFailure("backup");
                 if (edit.Snapshot is null && backup.Revision != rev) throw new EditFailure("conflict");
                 target = backup.Target;
-                previous = File.ReadAllBytes(Path.Combine(root, target));
+                previous = File.ReadAllBytes(PathFor(target));
                 keys = backup.Keys ?? [];
                 candidate = previous;
                 if (action == "activate" && active == rev) throw new EditFailure("conflict");
@@ -397,7 +433,7 @@ public sealed class ConfigEditor
                 var targets = keys.Select(k => fields.Find(f => f.Path == k)?.Target ?? throw new EditFailure("field")).Distinct().ToList();
                 if (targets.Count != 1) throw new EditFailure("mixed");
                 target = targets[0];
-                var file = Path.Combine(root, target);
+                var file = PathFor(target);
                 if (Redirected(file)) throw new EditFailure("readonly");
                 if (!File.Exists(file)) throw new EditFailure("missing");
                 previous = File.ReadAllBytes(file);
@@ -431,10 +467,10 @@ public sealed class ConfigEditor
             intent?.Invoke(target, JsonSerializer.Serialize(diff));
             if (action is "save" or "restore")
             {
-                var file = Path.Combine(root, target);
+                var file = PathFor(target);
                 if (FileStatus(file) != "ready") throw new EditFailure("readonly");
                 var parts = rev.Split('-');
-                parts[Array.IndexOf(Files, target)] = Convert.ToHexString(SHA256.HashData(candidate));
+                parts[Array.IndexOf(files, target)] = Convert.ToHexString(SHA256.HashData(candidate));
                 var snapshot = new Snapshot(string.Join("-", parts), target, previous,
                     operation ?? Guid.NewGuid().ToString("N"), actor, keys);
                 var previousBackup = File.Exists(Backup) ? File.ReadAllBytes(Backup) : null;

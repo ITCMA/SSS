@@ -1,0 +1,30 @@
+name: Dependency and runtime security
+
+on:
+  schedule:
+    - cron: '37 6 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Audit direct and transitive NuGet packages
+        run: dotnet restore -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
+      - name: Check runtime packs in the latest public Windows release
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          temp="$(mktemp -d)"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'sss-v*-win-x64.zip' --pattern 'sss-v*-win-x64.zip.sha256' --dir "$temp"
+          (cd "$temp" && sha256sum --check -- *.sha256)
+          python3 scripts/Check-BundledRuntime.py "$temp"/*.zip

@@ -90,7 +90,8 @@ public class ConfigEditorTests : IDisposable
         using var response = await client.GetAsync("/api/helpdesk/release-notes");
         response.EnsureSuccessStatusCode();
         Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("# SSS 1.0.6", await response.Content.ReadAsStringAsync());
+        var version = typeof(AppInfo).Assembly.GetName().Version!.ToString(3);
+        Assert.Contains("# SSS " + version, await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

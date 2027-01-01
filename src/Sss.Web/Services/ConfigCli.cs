@@ -11,7 +11,8 @@ public static class ConfigCli
     public static int Run(string[] args, TextWriter output, string? baseDirectory = null)
     {
         var rollout = args[0] == "--rollout-check";
-        var dataOnly = args[0] == "--config-data-directory";
+        var modeOnly = args[0] == "--config-editor-mode";
+        var dataOnly = args[0] == "--config-data-directory" || modeOnly;
         var dir = baseDirectory ?? (dataOnly && args.Length > 1 ? Path.GetFullPath(args[1]) : AppContext.BaseDirectory);
         var file = !dataOnly && args.Length > 1 ? args[1] : null;
         if (rollout && file is null) return 2;
@@ -42,8 +43,13 @@ public static class ConfigCli
                 output.WriteLine($"Checking {full}");
             }
             config = b.Build();
+            if (!dataOnly && (file is null || rollout) && config.GetValue<bool>("Sss:ManagedConfigEditor"))
+            {
+                b.Add(ManagedConfiguration.ValidatedSource(ManagedConfiguration.Read(ManagedConfiguration.PathFor(dir, config["Sss:DataDirectory"] ?? "data"))));
+                config = b.Build();
+            }
         }
-        catch (Exception ex) when (ex is InvalidDataException or JsonException or IOException or FormatException)
+        catch (Exception ex) when (ex is InvalidDataException or JsonException or IOException or FormatException or UnauthorizedAccessException or InvalidOperationException)
         {
             output.WriteLine("[ERROR] The file is not valid JSON: " + (ex.InnerException?.Message ?? ex.Message));
             return 1;
@@ -58,7 +64,7 @@ public static class ConfigCli
         if (dataOnly)
         {
             if (string.IsNullOrWhiteSpace(options.DataDirectory)) return 1;
-            output.WriteLine(Path.GetFullPath(options.DataDirectory, dir));
+            output.WriteLine(modeOnly ? options.ManagedConfigEditor ? "managed" : "legacy" : Path.GetFullPath(options.DataDirectory, dir));
             return 0;
         }
         var findings = ConfigValidator.Validate(options, sss, development);

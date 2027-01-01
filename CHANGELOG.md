@@ -2,6 +2,13 @@
 
 All notable changes to SSS. The project follows [Semantic Versioning](docs/COMPATIBILITY.md); versions below 1.0.0 could change configuration keys between minor versions, and every such change is listed here.
 
+## 1.0.7 - 2027-01-02
+
+- SEC03–04. Added optional managed configuration with a startup allowlist, plus a security view for configuration access, backup ACLs and recent local audit-chain checks.
+- SEC05–07. Added weekly NuGet and published runtime monitoring, narrowed the support export to an explicit data set and prepared Authenticode signing for Windows distributions.
+- PROD05 and PROD07. Added dashboard counts for controller availability and pending report delivery, cleanup results and separate latency statistics for regular Broker and Monitor requests.
+- PROD08. Added an opt-in, on-demand stable release check in the portal. Installation continues through the Windows installer.
+
 ## 1.0.6 - 2027-01-01
 
 ### Fixed

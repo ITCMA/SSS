@@ -6,7 +6,14 @@ namespace Sss.Web.Services;
 public sealed class RetentionService(ReportService reports, TrendService trend, TimeProvider clock, ILogger<RetentionService> log, ConfigEditor? editor = null) : BackgroundService
 {
     private volatile StatusCheck[] _checks = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> successes = new();
     public IReadOnlyList<StatusCheck> Checks => _checks;
+
+    public object[] Summary() => Checks.Select(check => (object)new
+    {
+        store = check.Label, check.Ok,
+        lastSuccess = check.Label is { } label && successes.TryGetValue(label, out var value) ? value : (DateTimeOffset?)null
+    }).ToArray();
 
     public void Sweep()
     {
@@ -28,7 +35,9 @@ public sealed class RetentionService(ReportService reports, TrendService trend, 
         try
         {
             clean();
-            return new("retention", true, clock.GetUtcNow().ToString("u"), store);
+            var now = clock.GetUtcNow();
+            successes[store] = now;
+            return new("retention", true, now.ToString("u"), store);
         }
         catch (Exception ex)
         {

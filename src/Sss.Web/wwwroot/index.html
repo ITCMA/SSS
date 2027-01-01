@@ -114,6 +114,12 @@
         <span class="fresh"><span class="age muted"></span><button type="button" id="sys-refresh" class="refreshbtn" data-i18n="refresh">Refresh</button></span>
       </div>
       <div id="admin-summary" class="rowactions"></div>
+      <div id="operations-summary" class="rowactions" role="status"></div>
+      <details class="fold">
+        <summary data-i18n="securityTitle"></summary>
+        <button type="button" id="security-load" data-i18n="securityCheck"></button>
+        <ul id="security-detail" aria-live="polite"></ul>
+      </details>
       <details class="fold">
         <summary data-i18n="probeTitle"></summary>
         <button type="button" id="connectivity-load" data-i18n="refresh"></button>
@@ -128,6 +134,8 @@
         <pre id="diag-report" hidden></pre>
         <h3 data-i18n="updateCheck"></h3>
         <p id="update-version"></p>
+        <button type="button" id="update-online-check" data-i18n="updateCheckOnline" hidden></button>
+        <p id="update-online-result" role="status" hidden></p>
         <p><a href="api/helpdesk/release-notes" target="_blank" rel="noopener" data-i18n="updateNotes"></a> ·
           <a href="https://github.com/ITCMA/SSS/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="updateOnline"></a></p>
         <label><span data-i18n="updateZip"></span> <input type="file" id="update-zip" accept=".zip"></label>

@@ -72,7 +72,7 @@ function editControl(name, schema, value, change) {
   }
   if (numeric) {
     input.step = schema.type === 'integer' ? '1' : 'any';
-    const bounds = limits[name] ?? (schema.type === 'integer' ? [0, 10000000] : null);
+    const bounds = schema.minimum !== undefined ? [schema.minimum, schema.maximum] : limits[name] ?? (schema.type === 'integer' ? [0, 10000000] : null);
     if (bounds) [input.min, input.max] = bounds;
   }
   input.addEventListener('input', () => change(bool ? input.checked : numeric ?
@@ -311,6 +311,70 @@ function initOfflineTools() {
   };
 }
 
+let operationsRequest = 0;
+async function loadOperationsSummary() {
+  const request = ++operationsRequest;
+  const summary = $('operations-summary');
+  try {
+    const response = await fetch('api/helpdesk/operations-summary', { cache: 'no-store' });
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (request !== operationsRequest) return;
+    const c = data.controllers;
+    const values = [];
+    if (c.total) values.push(t('opsControllers', { n: c.reachable, total: c.total, unknown: c.total - c.reachable - c.unreachable }));
+    if (data.pendingReports != null) values.push(t('opsPending', { n: data.pendingReports }));
+    for (const sweep of data.retention) {
+      const label = t('opsRetention_' + sweep.store);
+      values.push(label + ' · ' + t(sweep.ok ? 'statusOk' : sweep.ok === false ? 'statusFail' : 'statusWarn') +
+        (sweep.lastSuccess ? ' · ' + new Date(sweep.lastSuccess).toLocaleString() : ''));
+    }
+    summary.replaceChildren(...values.map(text => el('span', { class: 'badge', text })));
+  } catch {
+    if (request === operationsRequest) summary.textContent = t('error');
+  }
+}
+
+function initSecurityAndUpdates() {
+  const details = $('security-detail');
+  $('security-load').onclick = async () => {
+    const button = $('security-load');
+    button.disabled = true;
+    try {
+      const r = await fetch('api/helpdesk/security', { cache: 'no-store' });
+      if (!r.ok) throw new Error();
+      const { configuration, audit } = await r.json();
+      const resources = Object.entries(configuration.resources).map(([name, state]) =>
+        (name.endsWith('.json') ? name : t('cfgRes_' + name)) + ' · ' + t('cfgRes_' + state) +
+        (configuration.fileAcls[name] ? ' · ' + t('securityAcl_' + configuration.fileAcls[name]) : ''));
+      details.replaceChildren(...[
+        t('securityMode_' + configuration.mode),
+        t('securityAuditCounts', { checked: audit.checkedFiles, failed: audit.failed, skipped: audit.skipped }),
+        t('securityBackup_' + configuration.backupAcl), ...resources
+      ].map(text => el('li', { text })));
+    } catch { details.replaceChildren(el('li', { text: t('error') })); }
+    finally { button.disabled = false; }
+  };
+  const button = $('update-online-check');
+  fetch('api/helpdesk/updates', { cache: 'no-store' }).then(async r => {
+    button.hidden = !r.ok || !(await r.json()).online;
+  }).catch(() => { button.hidden = true; });
+  button.onclick = async () => {
+    const out = $('update-online-result');
+    button.disabled = true;
+    out.hidden = false;
+    out.textContent = t('loading');
+    try {
+      const response = await fetch('api/helpdesk/updates/check', { method: 'POST', headers: { 'X-CSRF-TOKEN': await csrf() } });
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      out.replaceChildren(t(result.updateAvailable ? 'updateNewVersion' : 'updateCurrentVersion') + ' ',
+        el('a', { text: result.latest, href: result.url, target: '_blank', rel: 'noopener noreferrer' }));
+    } catch { out.textContent = t('updateOnlineUnavailable'); }
+    finally { button.disabled = false; }
+  };
+}
+
 function initAdminTools(checks) {
   const highlights = ['version','uptime','broker','monitor','controllers','audit','notify','geoip','config-editor','https'];
   $('admin-summary').replaceChildren(...highlights.flatMap(id => {
@@ -320,24 +384,35 @@ function initAdminTools(checks) {
     return [el('span', { class: 'badge h-' + health, text: t(CHECK_LABEL[id] ?? id) + ' · ' +
       (id === 'version' || id === 'uptime' ? rows[0].detail : t(health === 'good' ? 'statusOk' : health === 'warning' ? 'statusWarn' : 'statusFail')) })];
   }));
+  loadOperationsSummary();
+  initSecurityAndUpdates();
   const version = checks.find(c => c.id === 'version')?.detail ?? '—';
   $('update-version').textContent = t('stVersion') + ' · ' + version;
   const connectivity = $('connectivity-detail');
   $('connectivity-load').onclick = async () => {
     connectivity.replaceChildren(t('loading'));
     try {
-      const r = await fetch('api/helpdesk/connectivity', { cache: 'no-store' });
-      if (!r.ok) throw new Error();
-      const data = await r.json();
+      const [r, regular] = await Promise.all(['connectivity', 'connectivity/requests'].map(path =>
+        fetch('api/helpdesk/' + path, { cache: 'no-store' })));
+      if (!r.ok || !regular.ok) throw new Error();
+      const data = await r.json(), requests = await regular.json();
       const value = n => n == null ? '—' : n + ' ms';
       const date = iso => iso ? new Date(iso).toLocaleString() : '—';
       connectivity.replaceChildren(el('p', { text: t(data.warmingUp ? 'probeWarm' : 'stUptime') + ' · ' +
         date(data.startedUtc) + ' · ' + t('probeChanges') + ' ' + data.controllerChanges }),
+      el('h4', { text: t('probeSynthetic') }),
       ...Object.entries(data.probes).map(([id, probe]) => el('p', {}, el('strong', { text: t(CHECK_LABEL[id] ?? id) + ' ' }),
         t('probeNow') + ' ' + value(probe.currentMs) + ' · ' + t('probeWindow') + ' ' +
         value(probe.meanMs) + ' / ' + value(probe.samples ? probe.maxMs : null) + ' / ' + value(probe.p95Ms) + ' · ' +
         t('probeTimeouts') + ' ' + probe.timeouts + ' · ' + t('probeFailures') + ' ' + probe.failures +
-        ' · ' + t('probeLastOk') + ' ' + date(probe.lastSuccess) + ' · ' + t('probeLastError') + ' ' + date(probe.lastError))));
+        ' · ' + t('probeLastOk') + ' ' + date(probe.lastSuccess) + ' · ' + t('probeLastError') + ' ' + date(probe.lastError))),
+      el('h4', { text: t('probeRegular') }),
+      ...(Object.keys(requests).length ? Object.entries(requests).map(([id, request]) => el('p', {},
+        el('strong', { text: t(CHECK_LABEL[id] ?? id) + ' ' }),
+        t('probeSamples', { n: request.samples, errors: request.errors, timeouts: request.timeouts }) +
+        ' · ' + t('probeWindow') + ' ' + value(request.meanMs) + ' / ' + value(request.maxMs) + ' / ' + value(request.p95Ms) +
+        ' · ' + t('probeLastOk') + ' ' + date(request.lastSuccess) + ' · ' + t('probeLastError') + ' ' + date(request.lastError)))
+        : [el('p', { text: t('probeNoRequests') })]));
     } catch { connectivity.replaceChildren(t('error')); }
   };
   const report = $('diag-report');
