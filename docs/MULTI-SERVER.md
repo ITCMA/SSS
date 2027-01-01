@@ -62,15 +62,17 @@ Servers that do not know each other drift apart silently: one has an old version
 - **Drift:** the configuration most online servers have is the reference; a server that has another one is marked, with the **sections that differ** (`Citrix`, `Quality` ...). Whitespace and key order do not matter, the order of list entries does (it is the failover order). The same goes for a different version.
 - Only key *names* of `sss.local.json` are shown, never values.
 
-`.\Sync-SssConfig.ps1 -Servers iis01,iis02,iis03` compares the files on the servers (changes nothing). With `-Apply` (and `-ReferenceFile` for a file from your configuration repository) it rolls the reference out one server at a time: backup, drain, copy, recycle the app pool. The backup (`sss.config.json.bak-<time>`) may hold keys, so ordinary local users cannot read it. It needs the administrative share (`\\server\C$`) and WinRM for the recycle. An alternative is any configuration management you already have (DSC, Ansible, a file preference in a GPO): the fingerprint check tells you whether it worked.
+`.\Sync-SssConfig.ps1` compares files over the administrative shares and reports differing sections without printing values. Update all targets to 1.0.6 first. Rollout requires WinRM and a direct HTTPS health URL per node.
 
-### Draining
+```powershell
+$health = @{ iis01 = 'https://iis01.example.org/sss/healthz'; iis02 = 'https://iis02.example.org/sss/healthz' }
+.\Sync-SssConfig.ps1 -Servers iis01,iis02 -ReferenceFile .\sss.config.json -Apply -HealthUrls $health -DrainSeconds 60
+```
 
-While the file `data\drain.flag` exists, `GET /healthz` answers `503 {"status":"draining"}`, so the load balancer takes the server out before you update it. Create the file, wait a few probe intervals, update (`install.ps1 -Update` or `Sync-SssConfig.ps1`), and the restart of the application ends the drain. `Sync-SssConfig.ps1 -DrainSeconds` does this itself.
+The target checks the staged reference against the SSS schema and its local overrides. The script resolves `Sss:DataDirectory`, confirms `draining` via `/healthz`, waits for the load balancer, replaces the shared file atomically, recycles IIS and verifies recovery before continuing. A failure stops the rollout. `-NoRestart` leaves one node drained until you recycle it manually.
 
-### Metrics
+A machine-bound DPAPI backup is written before replacement to `<install folder>.config-backups`, accessible to SYSTEM and administrators. `-BackupRetentionDays` controls pruning on successful rollouts (default 30). On the same node, an administrator can decrypt the backup with `[Security.Cryptography.ProtectedData]::Unprotect(bytes, $null, 'LocalMachine')`. Restore it into the protected configuration file with the pool stopped and verify health before returning the node to service. Keep a separate protected backup for server loss.
 
-`Sss:Metrics:Enabled` = `true` serves `GET /metrics` in the Prometheus text format (controller up/latency/failures, state of the audit destinations, servers online/missing/drifting, audit events per type). It contains no personal data. IIS must allow anonymous access to the path (`install.ps1 -Update -MetricsEndpoint`), and SSS answers only the addresses in `Sss:Metrics:AllowedIps` (and the server itself).
 
 ## Other dependencies
 

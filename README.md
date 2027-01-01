@@ -5,7 +5,7 @@
 [![CodeQL](https://github.com/ITCMA/SSS/actions/workflows/codeql.yml/badge.svg)](https://github.com/ITCMA/SSS/actions/workflows/codeql.yml)
 [![License](https://img.shields.io/github/license/ITCMA/SSS)](LICENSE)
 
-[Upgrade from 1.0.3 to 1.0.5 and rollback](docs/OPERATIONS.md) · [Configuration editor](docs/CONFIGURATION.md) · [Offline map](docs/MAP.md)
+[Upgrade and rollback](docs/OPERATIONS.md) · [Configuration editor](docs/CONFIGURATION.md) · [Offline map](docs/MAP.md)
 
 [Deutsche Version](README.de.md) · [Quick start](docs/QUICKSTART.md) · [Set-up](docs/SETUP.md) · [Pictures](docs/GALLERY.md) · [Changelog](CHANGELOG.md)
 

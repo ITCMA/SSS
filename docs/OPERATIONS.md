@@ -36,6 +36,12 @@ After every install or update run both checks (they read only, change nothing):
 
 Add `-Redact` to either script before pasting the output into a public issue: it replaces user, domain, host names, SIDs, IP addresses and GUIDs.
 
+### Upgrade to 1.0.6
+
+Follow the [1.0.6 upgrade checklist](releases/v1.0.6.md). Updates require a verified backup of the application files. A failed deployment triggers rollback and the same smoke test against the restored application. If verification fails, the installer prints the `.previous` path and manual recovery steps. Keep separate backups of configuration, data and keys.
+
+**Status** includes Citrix connectivity samples, a redacted diagnostics preview and local SHA-256 verification. Obtain the expected digest from a trusted source. Timing statistics show Broker and Monitor probes sampled after startup, with a five-minute latency window. Controller changes count changes to the last successful controller, including normal load balancing.
+
 ## Status page
 
 The **Status** tab (helpdesk members only) runs the same checks as `Test-SssSetup.ps1` from inside the application:

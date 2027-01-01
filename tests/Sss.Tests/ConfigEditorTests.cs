@@ -83,6 +83,17 @@ public class ConfigEditorTests : IDisposable
     private sealed class AdminFactory() : SssFactory(false, "Admin");
 
     [Fact]
+    public async Task InstalledReleaseNotesAreServedFromTheApplicationAssembly()
+    {
+        using var factory = new AdminFactory();
+        using var client = factory.NewClient();
+        using var response = await client.GetAsync("/api/helpdesk/release-notes");
+        response.EnsureSuccessStatusCode();
+        Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("# SSS 1.0.6", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task AdminReadsSchemaButNeedsReasonAndCsrf()
     {
         const string key = "Sss__Roles__AdminGroup";
@@ -149,6 +160,71 @@ public class ConfigEditorTests : IDisposable
         Assert.Throws<EditFailure>(() => editor.Apply("save", Edit(editor, """{"RefreshSeconds":45}""")));
         Assert.Equal(Original, File.ReadAllText(target));
         Assert.NotNull(new FileInfo(FileName).LinkTarget);
+    }
+
+    [Fact]
+    public void AddAndRemoveFieldsPreserveUnmanagedContentAndAllowJsonComments()
+    {
+        File.WriteAllText(FileName, """{"Sss":{/* comment */"RefreshSeconds":30,"Secret":"hidden",}}""");
+        var editor = Open();
+        editor.Apply("save", Edit(editor, """{"RefreshSeconds":null,"Citrix:Controllers":["controller.example"]}"""));
+        Assert.Equal("saved", editor.State().Status);
+        using var doc = JsonDocument.Parse(File.ReadAllText(FileName));
+        var sss = doc.RootElement.GetProperty("Sss");
+        Assert.False(sss.TryGetProperty("RefreshSeconds", out _));
+        Assert.Equal("hidden", sss.GetProperty("Secret").GetString());
+        Assert.Equal("controller.example", sss.GetProperty("Citrix").GetProperty("Controllers")[0].GetString());
+    }
+
+    [Fact]
+    public void ExternalChangesCanBeValidatedAndAreNeverOfferedForEditorRestart()
+    {
+        var editor = Open();
+        File.WriteAllText(FileName, """{"Sss":{"RefreshSeconds":20}}""");
+        Assert.Equal("external", editor.State().Status);
+        Assert.Null(editor.State().BackupUtc);
+        editor.Apply("validate-external", Edit(editor));
+        Assert.Throws<EditFailure>(() => editor.Apply("activate", Edit(editor)));
+        File.WriteAllText(FileName, "{");
+        Assert.Equal("invalid", editor.State().Status);
+    }
+
+    [Fact]
+    public void IntentIsAuditedBeforeWritingAndHistoricalRestoreChangesOnlyItsFields()
+    {
+        var editor = Open();
+        var initial = Edit(editor, """{"RefreshSeconds":35}""");
+        Assert.Throws<EditFailure>(() => editor.Apply("save", initial, intent: (_, _) => throw new EditFailure("audit")));
+        Assert.Equal(Original, File.ReadAllText(FileName));
+        Assert.Empty(editor.State().History);
+        editor.Apply("save", initial, actor: "Admin", intent: (_, diff) =>
+        {
+            Assert.Contains("\"before\":30", diff);
+            Assert.DoesNotContain("hidden", diff);
+        });
+        var first = Assert.Single(editor.State().History);
+        File.WriteAllText(FileName, """{"Sss":{"RefreshSeconds":35,"Secret":"changed outside"}}""");
+        editor = Open();
+        editor.Apply("save", Edit(editor, """{"RefreshSeconds":40}"""));
+        editor = Open();
+        Assert.Contains(editor.State().History, version => version.Id == first.Id);
+        editor.Apply("restore", Edit(editor) with { Snapshot = first.Id });
+        Assert.Contains("changed outside", File.ReadAllText(FileName));
+        Assert.Equal(30, JsonDocument.Parse(File.ReadAllText(FileName)).RootElement.GetProperty("Sss").GetProperty("RefreshSeconds").GetInt32());
+    }
+
+    [Fact]
+    public void FarmValidationRejectsSchemaErrorsAndChecksTargetOverrides()
+    {
+        var candidate = Path.Combine(root, "candidate.json");
+        var local = Path.Combine(root, "sss.local.json");
+        File.WriteAllText(candidate, """{"Sss":{"RefreshSeconds":50,}}""");
+        Assert.Equal(0, ConfigCli.Run(["--rollout-check", candidate], TextWriter.Null, root));
+        File.WriteAllText(candidate, """{"Sss":{"RefreshSeconds":"50"}}""");
+        Assert.NotEqual(0, ConfigCli.Run(["--rollout-check", candidate], TextWriter.Null, root));
+        File.WriteAllText(candidate, """{"Sss":{"RefreshSeconds":50}}""");
+        File.WriteAllText(local, """{"Sss":{"RefreshSecods":50}}""");
+        Assert.NotEqual(0, ConfigCli.Run(["--rollout-check", candidate], TextWriter.Null, root));
     }
 
     public void Dispose() => Directory.Delete(root, true);

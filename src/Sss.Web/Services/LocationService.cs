@@ -52,6 +52,13 @@ public sealed class NetworkPlaces
         return null;
     }
 
+    public IReadOnlyList<LocationOptions> Matches(string? address)
+    {
+        if (!IPAddress.TryParse(address, out var ip)) return [];
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        return _nets.Where(x => x.Net.Contains(ip)).Select(x => x.Location).Distinct().ToList();
+    }
+
     /// <summary>An address of a private network (RFC 1918, link-local, unique local). It says nothing about the place: home routers use the same ranges as offices.</summary>
     public static bool IsPrivate(string? address)
     {

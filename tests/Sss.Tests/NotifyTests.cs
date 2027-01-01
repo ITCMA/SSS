@@ -220,7 +220,10 @@ public sealed class NotifyTests : IDisposable
         var id = Assert.Single(results.OfType<ProblemReport>()).Id;
         await Task.WhenAll(Task.Run(() => first.Close(id, Helper, null)), Task.Run(() => second.Close(id, Helper, null)));
         Assert.NotNull(Assert.Single(first.List()).DoneAt);
-        Assert.Single(Directory.GetFiles(Path.Combine(_dir, "audit"), "*.jsonl").SelectMany(File.ReadLines), l => l.Contains("problem-report:done"));
+        var audit = Directory.GetFiles(Path.Combine(_dir, "audit"), "*.jsonl").SelectMany(File.ReadLines).Where(l => l.Contains("problem-report:done")).ToArray();
+        Assert.Equal(2, audit.Length);
+        Assert.Contains(audit, l => l.Contains("\"result\":\"intent\""));
+        Assert.Contains(audit, l => l.Contains("\"result\":\"success\""));
     }
 
     [Fact]
@@ -262,4 +265,38 @@ public sealed class NotifyTests : IDisposable
         Assert.False(saved.Queued);
         Assert.Equal(Helper.Name, saved.DoneBy);
     }
+    [Fact]
+    public async Task Removed_and_cancelled_targets_leave_terminal_delivery_states()
+    {
+        var (_, sessions, clock) = Reports();
+        var o = new SssOptions { Reports = new() { Enabled = true }, Notify = To(new WebhookOptions { Url = "https://old.demo.local/x" }) };
+        var audit = new AuditLog(Path.Combine(_dir, "audit"), clock);
+        ReportService Worker(Hook hook) => new(o, sessions, Make(o.Notify, hook), audit, clock, _dir, NullLogger<ReportService>.Instance);
+        var hook = new Hook(HttpStatusCode.OK);
+        var old = await Worker(hook).CreateAsync(Me, null, "slow", "", null, default);
+        o.Notify = To();
+        await Worker(hook).DeliverAsync(default);
+        Assert.Equal(1, Assert.Single(Worker(hook).List()).DeliverySummary["removed"]);
+        Assert.Empty(hook.Seen);
+        o.Notify = To(new WebhookOptions { Url = "https://new.demo.local/x" });
+        var next = await Worker(hook).CreateAsync(Me, null, "slow", "", null, default);
+        Assert.True(Worker(hook).CancelDelivery(next!.Id, Helper, null));
+        await Worker(hook).DeliverAsync(default);
+        Assert.Equal(1, Worker(hook).List().Single(x => x.Id == next.Id).DeliverySummary["cancelled"]);
+        Assert.False(Worker(hook).List().Single(x => x.Id == old!.Id).Queued);
+        Assert.Empty(hook.Seen);
+    }
+
+    [Fact]
+    public async Task Closing_a_report_is_blocked_if_local_audit_cannot_record_intent()
+    {
+        var (service, _, _) = Reports();
+        var report = await service.CreateAsync(Me, null, "slow", "", null, default);
+        var folder = Path.Combine(_dir, "audit");
+        Directory.Move(folder, folder + ".old");
+        File.WriteAllText(folder, "file instead of directory");
+        Assert.Throws<EditFailure>(() => service.Close(report!.Id, Helper, null));
+        Assert.Null(Assert.Single(service.List()).DoneAt);
+    }
+
 }

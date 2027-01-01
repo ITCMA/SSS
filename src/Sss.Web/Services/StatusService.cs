@@ -17,6 +17,42 @@ public sealed class StatusService(
     private static readonly DateTimeOffset Started = new(Process.GetCurrentProcess().StartTime.ToUniversalTime());
 
     private (DateTimeOffset At, bool Ok, string Status)? _health;
+    private readonly object probeGate = new();
+    private readonly Dictionary<string, Queue<Probe>> probes = [];
+    private sealed record Probe(DateTimeOffset At, double Milliseconds, bool Ok, bool TimedOut);
+    public DateTimeOffset StartedUtc => Started;
+
+    public object Connectivity()
+    {
+        var now = clock.GetUtcNow();
+        lock (probeGate)
+        {
+            return new
+            {
+                startedUtc = Started,
+                warmingUp = now - Started < TimeSpan.FromMinutes(2),
+                controllerChanges = controllers?.ActiveChanges ?? 0,
+                probes = probes.ToDictionary(x => x.Key, x =>
+                {
+                    var history = x.Value.ToArray();
+                    var recent = history.Where(p => p.At >= now.AddMinutes(-5)).ToArray();
+                    var durations = recent.Select(p => p.Milliseconds).Order().ToArray();
+                    return new
+                    {
+                        currentMs = history.LastOrDefault()?.Milliseconds,
+                        meanMs = durations.Length == 0 ? (double?)null : Math.Round(durations.Average(), 1),
+                        maxMs = durations.LastOrDefault(),
+                        p95Ms = durations.Length == 0 ? (double?)null : durations[(int)Math.Ceiling(durations.Length * .95) - 1],
+                        timeouts = recent.Count(p => p.TimedOut),
+                        failures = history.Count(p => !p.Ok && p.At >= now.AddHours(-24)),
+                        lastSuccess = history.LastOrDefault(p => p.Ok)?.At,
+                        lastError = history.LastOrDefault(p => !p.Ok)?.At,
+                        samples = recent.Length
+                    };
+                })
+            };
+        }
+    }
 
     /// <summary>Cheap and cached for 10 s, so a load balancer polling often does not load the Delivery Controller.</summary>
     public string LastStatus => _health?.Status ?? "ok";
@@ -28,9 +64,9 @@ public sealed class StatusService(
         var ok = true;
         var status = "ok";
         if (broker is not null)
-            try { await broker.PingAsync(ct); } catch (Exception ex) when (ex is not OperationCanceledException) { ok = false; status = "unavailable"; }
+            if ((await TimedAsync("broker", () => broker.PingAsync(ct))).Ok == false) { ok = false; status = "unavailable"; }
         if (ok && monitor is not null)
-            try { await monitor.PingAsync(ct); } catch (Exception ex) when (ex is not OperationCanceledException) { status = "degraded"; }
+            if ((await TimedAsync("monitor", () => monitor.PingAsync(ct))).Ok == false) status = "degraded";
         _health = (clock.GetUtcNow(), ok, status);
         return (ok, status);
     }
@@ -161,17 +197,30 @@ public sealed class StatusService(
         }
     }
 
-    private static async Task<StatusCheck> TimedAsync(string id, Func<Task> call)
+    private async Task<StatusCheck> TimedAsync(string id, Func<Task> call)
     {
         var sw = Stopwatch.StartNew();
         try
         {
             await call();
+            Record(true, false);
             return new(id, true, $"{sw.ElapsedMilliseconds} ms");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Record(false, ex is TimeoutException || ex.InnerException is TimeoutException);
             return new(id, false, ex.Message);
+        }
+
+        void Record(bool ok, bool timeout)
+        {
+            var now = clock.GetUtcNow();
+            lock (probeGate)
+            {
+                if (!probes.TryGetValue(id, out var queue)) probes[id] = queue = new();
+                queue.Enqueue(new(now, Math.Round(sw.Elapsed.TotalMilliseconds, 1), ok, timeout));
+                while (queue.Count > 10000 || queue.Peek().At < now.AddHours(-24)) queue.Dequeue();
+            }
         }
     }
 }

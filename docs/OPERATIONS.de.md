@@ -17,6 +17,12 @@ Alles, was ein Administrator nach der ersten Installation tut: aktualisieren, pr
 
 `-Update` kopiert die neuen Dateien und behält `sss.config.json`, den App-Pool, die Berechtigungen und das Audit-Protokoll. Die vorherige Version bleibt in `<Installationsordner>.previous`. Antwortet die neue Version dem Smoke-Test nicht, stellt der Installer die vorherige selbst wieder her. `-Uninstall` behält Dateien, Konfiguration und Audit-Protokolle; lösche den Ordner selbst, wenn du sie nicht mehr brauchst.
 
+### Update auf 1.0.6
+
+Die [Checkliste für das Update auf 1.0.6](releases/v1.0.6.md) beschreibt den Einsatz. Der Installer bricht ein Update ohne verifizierte Anwendungssicherung ab. Wenn ein späterer Schritt fehlschlägt, prüft er die wiederhergestellte Version über denselben Smoke-Test. Ist auch dieser Test fehlerhaft, nennt die Ausgabe den Ordner `.previous` und die Schritte zur manuellen Wiederherstellung. Der Rückfall betrifft Anwendungsdateien. Bewahre Konfiguration, Daten und Schlüssel separat auf.
+
+Unter **Status** stehen die Citrix-Verbindungsdiagnose, das bereinigte Diagnosepaket mit Vorschau und die lokale SHA-256-Prüfung bereit. Verwende dafür die Prüfsumme aus einer vertrauenswürdigen Quelle. Die Stichprobenstatistik umfasst die angezeigten erfolgreichen und fehlgeschlagenen Broker- und Monitor-Probes seit Programmstart, mit einem Fünf-Minuten-Fenster für Latenzen. Der Controller-Zähler zählt Wechsel des zuletzt erfolgreichen Controllers und schließt reguläres Load Balancing ein.
+
 ### Update von 1.0.3 auf 1.0.5
 
 1. SHA-256 prüfen und das ZIP in einen neuen Ordner entpacken. Das bisherige Installationspaket aufbewahren. Vor dem Update Konfiguration, Schlüssel und Daten separat sichern. In einer Farm alle Server mit gemeinsamer Meldungsablage im selben Wartungsfenster aktualisieren. Mischbetrieb vermeiden.

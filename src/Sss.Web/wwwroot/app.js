@@ -614,7 +614,7 @@ const logoffSelected = (s, question) => state.view === 'hduser'
 // ---------- status page (helpdesk) ----------
 const CHECK_LABEL = { version: 'stVersion', provider: 'stProvider', identity: 'stIdentity', uptime: 'stUptime', audit: 'stAudit', config: 'stConfig',
   helpdesk: 'stHelpdesk', 'processes-role': 'stProcessesRole', broker: 'stBroker', monitor: 'stMonitor', 'monitor-https': 'stMonitorHttps',
-  controllers: 'stControllers', controller: 'stController', 'monitor-data': 'stMonitorData', notify: 'stNotify', geoip: 'geoTools', retention: 'stRetention', sink: 'stSink', instances: 'stInstances', instance: 'stInstance' };
+  controllers: 'stControllers', controller: 'stController', 'monitor-data': 'stMonitorData', notify: 'stNotify', geoip: 'geoTools', retention: 'stRetention', sink: 'stSink', instances: 'stInstances', instance: 'stInstance', https: 'stWebHttps', 'windows-auth': 'stWindowsAuth', 'admin-role': 'stAdminRole', production: 'stProduction', 'config-editor': 'cfgOpen' };
 
 async function loadSys() {
   const r = await fetch('api/helpdesk/status', { credentials: 'same-origin' });
@@ -622,6 +622,7 @@ async function loadSys() {
   if (r.status === 429) { setStatus(t('rateLimited'), true); return; }
   if (!r.ok) throw new Error(String(r.status));
   const checks = await r.json();
+  initAdminTools(checks);
   if ($('cfg').open) refreshGeoStatus();
   loaded();
   const tr = el('tr', {}, el('th', { scope: 'col', text: t('colCheck') }), el('th', { scope: 'col', text: t('colResult') }), el('th', { scope: 'col', text: '' }));
@@ -661,7 +662,7 @@ function renderCfg() {
   const rows = (state.cfg ?? []).filter((c) => (!sel.value || c.source === sel.value) && (!onlyChanged || c.explicit) && (!f || `${c.path} ${c.value} ${c.source}`.toLowerCase().includes(f)));
   $('cfg-table').tHead.replaceChildren(el('tr', {}, ...['colSetting', 'colValue', 'colSource'].map((k) => el('th', { scope: 'col', text: t(k) }))));
   $('cfg-table').tBodies[0].replaceChildren(...rows.map((c) => el('tr', {},
-    cell(t('colSetting'), c.path), cell(t('colValue'), configEditor(c)),
+    cell(t('colSetting'), c.path), cell(t('colValue'), c.value),
     cell(t('colSource'), cfgSourceName(c.source)))));
   for (const td of $('cfg-table').querySelectorAll('td')) td.classList.add('wrap');
   $('cfg-table').hidden = rows.length === 0;
@@ -1605,16 +1606,30 @@ async function loadReports() {
         const p = await fetch(`api/helpdesk/reports/${encodeURIComponent(x.id)}/done`, { method: 'POST', credentials: 'same-origin',
           headers: { 'X-CSRF-TOKEN': await csrf(), 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) });
         if (!p.ok) throw new Error(String(p.status));
+        const result = await p.json();
         await loadReports();
+        if (result.audited === false) setStatus(t('cfgAuditWarning') + ' · ' + result.operation, true);
       } catch { state.csrf = null; ready.disabled = false; setStatus(t('error'), true); }
     });
+    const cancel = x.queued && state.caps.act ? el('button', { type: 'button', text: t('repCancelDelivery') }) : '';
+    if (cancel) cancel.onclick = async () => {
+      if (!confirm(t('repCancelDelivery') + '?')) return;
+      cancel.disabled = true;
+      try {
+        const response = await fetch('api/helpdesk/reports/' + encodeURIComponent(x.id) + '/cancel-delivery', {
+          method: 'POST', headers: { 'X-CSRF-TOKEN': await csrf() }
+        });
+        if (!response.ok) throw new Error();
+        await loadReports();
+      } catch { setStatus(t('error'), true); cancel.disabled = false; }
+    };
     return el('article', { class: `report${x.doneAt ? ' done' : ''}` },
       el('div', { class: 'section-head' }, el('h4', { text: `#${x.id.slice(0, 8)} · ${t(`rep_${x.category}`)} · ${x.user}` }), el('span', { class: 'muted', text: fmtDate(x.at) })),
-      x.queued ? el('small', { text: t('repQueued') }) : '',
+      el('small', { text: Object.entries(x.deliverySummary ?? {}).map(([k, n]) => t('repDelivery_' + k) + ' · ' + n).join(' · ') }),
       !x.doneAt && Date.now() - Date.parse(x.at) >= 86400000 ? el('strong', { text: t('repAged') }) : '',
       x.text ? el('p', { class: 'reptext', text: x.text }) : '',
       x.facts.length ? keepOpen(el('details', {}, el('summary', { text: t('repFacts') }), el('dl', { class: 'facts' }, ...x.facts.map((f) => el('div', {}, el('dt', { text: f.key }), el('dd', { text: f.value }))))), `rep:${x.id}`) : '',
-      el('div', { class: 'rowactions' }, user, ready), x.doneAt ? el('small', { class: 'muted', text: t('repDoneBy', { name: x.doneBy ?? '', time: fmtTime(x.doneAt) }) }) : '');
+      el('div', { class: 'rowactions' }, user, ready, cancel), x.doneAt ? el('small', { class: 'muted', text: t('repDoneBy', { name: x.doneBy ?? '', time: fmtTime(x.doneAt) }) }) : '');
   };
   $('hd-reports').hidden = false;
   $('hd-reports-h').textContent = t('repOpenCount', { n: result.open });

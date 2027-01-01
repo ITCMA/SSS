@@ -17,7 +17,7 @@ using Sss.Web.Providers;
 using Sss.Web.Services;
 
 // "Sss.Web.exe --check-config [file]" validates the configuration and exits without starting the web server.
-if (args.Length > 0 && args[0] == "--check-config") Environment.Exit(ConfigCli.Run(args, Console.Out));
+if (args.Length > 0 && args[0] is "--check-config" or "--rollout-check" or "--config-data-directory") Environment.Exit(ConfigCli.Run(args, Console.Out));
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -161,6 +161,8 @@ builder.Services.AddSingleton<StatusService>(sp => new StatusService(
 builder.Services.AddSingleton(sp => new OfflineCity(options.Environment.OfflineGeoIp, dataDir, sp.GetRequiredService<ILogger<OfflineCity>>()));
 builder.Services.AddSingleton(sp => new LocationService(options, sp.GetService<IMonitorClient>(), sp.GetService<IHelpdeskProvider>(), sp.GetRequiredService<TimeProvider>(), mockProvider, sp.GetRequiredService<OfflineCity>()));
 builder.Services.AddSingleton(sp => new Notifier(options.Notify, sp.GetRequiredService<ILogger<Notifier>>()));
+builder.Services.AddSingleton(sp => new ConfigEditor(builder.Environment.ContentRootPath, builder.Environment.IsDevelopment(),
+    options, builder.Configuration, sp.GetRequiredService<IDataProtectionProvider>(), auditDir));
 builder.Services.AddSingleton<RetentionService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ReportService>());
@@ -236,8 +238,7 @@ builder.Services.AddRateLimiter(rl =>
 });
 
 var app = builder.Build();
-var configEditor = new ConfigEditor(app.Environment.ContentRootPath, app.Environment.IsDevelopment(), options, builder.Configuration,
-    app.Services.GetRequiredService<IDataProtectionProvider>());
+var configEditor = app.Services.GetRequiredService<ConfigEditor>();
 
 foreach (var key in unknownConfigKeys)
     app.Logger.LogWarning("Unknown configuration key {Key} is ignored.", key);
@@ -683,30 +684,89 @@ hd.MapPost("/message", async (HttpContext http, HelpdeskMessageRequest body, Hel
 // Health checks for the status page; technical details are for helpdesk eyes only.
 // Effective settings are masked. Editing requires an explicit admin group.
 hd.MapGet("/geo/status", (OfflineCity db) => Results.Ok(new { path = Path.Combine(dataDir, "geo", "city.mmdb"), database = db.Status, db.FileFound, db.DatabaseType, db.BuiltUtc, db.Lookups, db.Hits })).RequireCap(Cap.Admin);
+hd.MapPost("/geo/diagnose", (GeoDiagnosis query, OfflineCity db) =>
+{
+    if (query.Address is not { Length: > 0 and <= 64 } || !System.Net.IPAddress.TryParse(query.Address, out var ip))
+        return Results.BadRequest();
+    var own = new NetworkPlaces(options.Environment.Locations);
+    var matches = own.Matches(ip.ToString());
+    var location = matches.FirstOrDefault();
+    var kind = NetworkPlaces.IsPrivate(ip.ToString()) ? "private" : OfflineCity.Public(ip) ? "public" : "reserved";
+    var result = location is null && kind == "public" ? db.Find(ip.ToString(), false) : null;
+    return Results.Ok(new { kind, matches = matches.Select(x => x.Name), place = location?.Name, database = db.Status,
+        reason = location is not null ? "network" : kind != "public" ? "non-public" : result is not null ? "geoip" : db.Status == "ready" ? "no-city" : db.Status,
+        city = result?.City ?? location?.City, country = result?.Country ?? location?.Country,
+        latitude = result?.Latitude ?? location?.Latitude, longitude = result?.Longitude ?? location?.Longitude });
+}).RequireCap(Cap.Admin);
+hd.MapGet("/geo/statistics", async (LocationService locations, OfflineCity db, CancellationToken ct) =>
+{
+    var map = await locations.MapAsync("live", false, ct);
+    var sources = map.Points.GroupBy(p => p.Source ?? (p.Network is not null ? "network" : "unknown"))
+        .ToDictionary(g => g.Key, g => g.Sum(p => p.Connections));
+    var total = sources.Values.Sum();
+    return Results.Ok(new { total, sources, percent = total == 0 ? 0 : (total - sources.GetValueOrDefault("unknown")) * 100.0 / total,
+        discrepancies = map.Points.Count(p => p.Source == "geoip" && !string.IsNullOrEmpty(p.ReportedCity) &&
+            !p.City.Equals(p.ReportedCity, StringComparison.OrdinalIgnoreCase)), db.BuiltUtc });
+}).RequireCap(Cap.Admin);
+hd.MapPost("/geo/import", async (HttpContext http, bool install, string? revision, OfflineCity db, AuditLog audit, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(options.Roles.AdminGroup) || ResolveUser(http, options) is not { } actor)
+        return Results.StatusCode(403);
+    if (http.Request.ContentLength is > OfflineCity.ImportLimit) return Results.StatusCode(413);
+    var entry = new AuditEntry("geo:import", actor, null, "intent", RemoteIp(http), actor, Operation: Guid.NewGuid().ToString("N"));
+    if (install && !audit.TryWrite(entry, app.Logger)) return Results.StatusCode(503);
+    try
+    {
+        var result = await db.ImportAsync(http.Request.Body, install, revision, ct);
+        return Results.Ok(new { result, audited = !install || audit.TryWrite(entry with { Result = "success" }, app.Logger) });
+    }
+    catch (Exception ex) when (ex is EditFailure or IOException or UnauthorizedAccessException or MaxMind.Db.InvalidDatabaseException or ArgumentException)
+    {
+        if (install) audit.TryWrite(entry with { Result = "failed" }, app.Logger);
+        return Results.BadRequest(new { error = ex is EditFailure e ? e.Message : "invalid" });
+    }
+}).RequireCap(Cap.Admin).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(OfflineCity.ImportLimit));
 hd.MapGet("/config/editor", () => string.IsNullOrWhiteSpace(options.Roles.AdminGroup)
     ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Ok(configEditor.State())).RequireCap(Cap.Admin);
+hd.MapGet("/config/history/{id}", (string id, string revision, string? other) =>
+{
+    if (string.IsNullOrWhiteSpace(options.Roles.AdminGroup)) return Results.Forbid();
+    try { return Results.Ok(configEditor.Compare(id, revision, other)); }
+    catch (Exception ex) when (ex is EditFailure or IOException or UnauthorizedAccessException or JsonException or
+        System.Security.Cryptography.CryptographicException or InvalidOperationException) { return Results.Conflict(); }
+}).RequireCap(Cap.Admin);
 hd.MapPost("/config/{action}", (string action, ConfigEdit edit, HttpContext http, AuditLog log) =>
 {
     var actor = ResolveUser(http, options);
     if (actor == null || string.IsNullOrWhiteSpace(options.Roles.AdminGroup)) return Results.StatusCode(StatusCodes.Status403Forbidden);
-    if (action is not ("validate" or "save" or "restore" or "activate")) return Results.NotFound();
+    if (action is not ("validate" or "save" or "restore" or "activate" or "validate-external")) return Results.NotFound();
     var reason = edit.Reason?.Trim();
-    if (reason?.Length > 256 || reason?.Any(char.IsControl) == true || (action != "validate" && options.Helpdesk.ReasonRequired && string.IsNullOrEmpty(reason)))
+    if (reason?.Length > 256 || reason?.Any(char.IsControl) == true || (action is not ("validate" or "validate-external") && options.Helpdesk.ReasonRequired && string.IsNullOrEmpty(reason)))
         return Results.BadRequest(new { error = "reason" });
+    var operation = Guid.NewGuid().ToString("N");
+    var audit = new AuditEntry("config:" + action, actor, null, "intent", RemoteIp(http), actor, reason, Operation: operation);
+    string file;
     try
     {
-        var file = configEditor.Apply(action, edit);
-        log.Write(new AuditEntry("config:" + action, actor, null, "success", RemoteIp(http), actor, reason,
-            file + (action is "save" or "validate" ? " " + string.Join(",", edit.Changes!.Keys) : "")));
-        if (action == "activate") http.Response.OnCompleted(() => { app.Lifetime.StopApplication(); return Task.CompletedTask; });
-        return Results.Ok(new { file });
+        file = configEditor.Apply(action, edit, operation, actor.Name, (target, diff) =>
+        {
+            if (!log.TryWrite(audit with { Detail = target + " " + diff }, app.Logger))
+                throw new EditFailure("audit");
+        });
     }
     catch (Exception ex) when (ex is EditFailure or IOException or UnauthorizedAccessException or JsonException or InvalidOperationException
         or FormatException or System.Security.Cryptography.CryptographicException or ArgumentException)
     {
-        log.Write(new AuditEntry("config:" + action, actor, null, "failed", RemoteIp(http), actor, reason));
-        return Results.BadRequest(new { error = ex is EditFailure ? ex.Message : ex is IOException or UnauthorizedAccessException ? "readonly" : "invalid" });
+        var error = ex is EditFailure ? ex.Message : ex is IOException or UnauthorizedAccessException ? "readonly" : "invalid";
+        if (error != "audit") log.TryWrite(audit with { Result = "failed", Detail = error }, app.Logger);
+        return Results.Json(new { error, operation }, statusCode: error == "audit" ? 503 : 400);
     }
+    var audited = action is "validate" or "validate-external" || log.TryWrite(audit with
+    {
+        Result = "success", Detail = file + (action is "save" or "restore" ? " · backup saved · activation pending" : " · restart requested")
+    }, app.Logger);
+    if (action == "activate") http.Response.OnCompleted(() => { app.Lifetime.StopApplication(); return Task.CompletedTask; });
+    return Results.Ok(new { file, operation, audited });
 }).RequireCap(Cap.Admin).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024));
 
 hd.MapGet("/config", (IConfigurationRoot root) => Results.Ok(EffectiveConfig.Build(options, root))).RequireCap(Cap.Admin);
@@ -741,7 +801,7 @@ hd.MapGet("/reports", (HttpContext http, ReportService svc, HelpdeskService desk
         sort is not (null or "new" or "old" or "category")) return Results.BadRequest();
     Viewed(http, desk, "reports");
     var all = svc.List();
-    static object Row(ProblemReport r) => new { r.Id, r.At, r.User, r.Sid, r.Category, r.Text, r.Facts, r.Server, r.DoneAt, r.DoneBy, r.Queued };
+    static object Row(ProblemReport r) => new { r.Id, r.At, r.User, r.Sid, r.Category, r.Text, r.Facts, r.Server, r.DoneAt, r.DoneBy, r.Queued, r.DeliverySummary };
     // Preserve the array response for clients that predate pagination.
     if (page is null) return Results.Ok(all.Take(Math.Max(200, all.Count(r => r.DoneAt is null))).Select(Row));
     const int size = 25;
@@ -764,7 +824,20 @@ hd.MapPost("/reports/{id}/done", (HttpContext http, string id, CloseReportReques
     if (!svc.Enabled) return Results.NotFound();
     var reason = HelpdeskService.NormalizeReason(body?.Reason);
     if (options.Helpdesk.ReasonRequired && reason is null) return Results.BadRequest("A reason is required.");
-    return svc.Close(id, actor, RemoteIp(http), reason) ? Results.Ok() : Results.NotFound();
+    try
+    {
+        var result = svc.CloseAudited(id, actor, RemoteIp(http), reason);
+        return result.Found ? Results.Ok(new { result.Audited, result.Operation }) : Results.NotFound();
+    }
+    catch (EditFailure) { return Results.Json(new { error = "audit" }, statusCode: 503); }
+}).RequireCap(Cap.Act);
+hd.MapPost("/reports/{id}/cancel-delivery", (HttpContext http, string id, ReportService svc) =>
+{
+    if (ResolveUser(http, options) is not { } actor) return Results.Unauthorized();
+    if (!svc.Enabled) return Results.NotFound();
+    try { return svc.CancelDelivery(id, actor, RemoteIp(http)) ? Results.Ok() : Results.NotFound(); }
+    catch (EditFailure) { return Results.StatusCode(503); }
+    catch (IOException) { return Results.Conflict(); }
 }).RequireCap(Cap.Act);
 hd.MapGet("/insights/more", async (HttpContext http, InsightsService svc, HelpdeskService desk, AuditReader reader, HelpdeskAccess access, CancellationToken ct) =>
 {
@@ -812,7 +885,55 @@ hd.MapGet("/users/summary", async (HttpContext http, string? sid, int? days, Ins
 
 hd.MapGet("/environment", async (bool? fresh, EnvironmentService svc, CancellationToken ct) => Results.Ok(await svc.GetAsync(ct, fresh == true))).RequireCap(Cap.Admin);
 hd.MapGet("/instances", (InstanceRegistry registry) => Results.Ok(registry.View())).RequireCap(Cap.Admin);
-hd.MapGet("/status", async (StatusService svc, RetentionService retention, OfflineCity db, CancellationToken ct) => Results.Ok((await svc.RunAsync(ct)).Concat(retention.Checks).Append(db.Check()))).RequireCap(Cap.Admin);
+async Task<StatusCheck[]> AdminChecks(HttpContext http, StatusService svc, RetentionService retention, OfflineCity db, CancellationToken ct)
+{
+    var checks = (await svc.RunAsync(ct)).Concat(retention.Checks).Append(db.Check()).ToList();
+    checks.Add(new("https", http.Request.IsHttps ? true : null, http.Request.Scheme));
+    checks.Add(new("windows-auth", devAuth ? null : http.User.Identity?.IsAuthenticated == true, options.Auth.Mode));
+    checks.Add(new("admin-role", string.IsNullOrWhiteSpace(options.Roles.AdminGroup) ? null : true,
+        string.IsNullOrWhiteSpace(options.Roles.AdminGroup) ? "legacy access" : "configured"));
+    checks.Add(new("production", !app.Environment.IsDevelopment(), app.Environment.EnvironmentName));
+    if (!string.IsNullOrWhiteSpace(options.Roles.AdminGroup))
+    {
+        var editor = configEditor.State();
+        checks.Add(new("config-editor", editor.Status == "invalid" ? false : editor.Pending ? null : true, editor.Status));
+    }
+    return checks.ToArray();
+}
+
+hd.MapGet("/status", AdminChecks).RequireCap(Cap.Admin);
+hd.MapGet("/connectivity", (StatusService status) => Results.Ok(status.Connectivity())).RequireCap(Cap.Admin);
+hd.MapGet("/diagnostics", async (HttpContext http, StatusService status, RetentionService retention,
+    OfflineCity db, CancellationToken ct) =>
+{
+    var checks = await AdminChecks(http, status, retention, db, ct);
+    var editor = string.IsNullOrWhiteSpace(options.Roles.AdminGroup) ? null : configEditor.State();
+    return Results.Ok(new
+    {
+        version = AppInfo.Version, generated = DateTimeOffset.UtcNow, status.StartedUtc,
+        runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
+        windows = OperatingSystem.IsWindows(), https = http.Request.IsHttps,
+        checks = checks.GroupBy(c => c.Id).ToDictionary(g => g.Key, g => new
+        {
+            ok = g.Count(c => c.Ok == true), warning = g.Count(c => c.Ok == null), failed = g.Count(c => c.Ok == false)
+        }),
+        configuration = new
+        {
+            provider = mockProvider ? "Mock" : "Citrix", options.RefreshSeconds,
+            options.Citrix.Workers, options.Citrix.RequestTimeoutSeconds, options.Citrix.Monitor.UseHttps,
+            options.Environment.OfflineGeoIp, trendRetentionDays = options.Trend.RetentionDays, reportRetentionDays = options.Reports.RetentionDays
+        },
+        geo = new { db.Status, db.BuiltUtc, db.Lookups, db.Hits },
+        retention = retention.Checks.Select(c => new { store = c.Label, c.Ok, lastSuccess = c.Ok == true ? c.Detail : null }),
+        configurationStatus = editor?.Status, lastConfigurationBackup = editor?.History.FirstOrDefault()?.At,
+        connectivity = status.Connectivity()
+    });
+}).RequireCap(Cap.Admin);
+hd.MapGet("/release-notes", () =>
+{
+    var notes = typeof(AppInfo).Assembly.GetManifestResourceStream("Sss.ReleaseNotes");
+    return notes is not null ? Results.Stream(notes, "text/plain; charset=utf-8") : Results.NotFound();
+}).RequireCap(Cap.Admin);
 
 hd.MapPost("/logoff", async (HttpContext http, HelpdeskLogoffRequest body, HelpdeskService svc, CancellationToken ct) =>
 {
@@ -941,3 +1062,5 @@ public sealed record HelpdeskMessageRequest(string? Sid, string[]? Uids, string?
 public sealed record HelpdeskLogoffRequest(string? Sid, string? Scope, string[]? Uids, string? Reason);
 
 public partial class Program;
+
+public sealed record GeoDiagnosis(string? Address);

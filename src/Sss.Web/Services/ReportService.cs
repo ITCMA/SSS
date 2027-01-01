@@ -11,6 +11,13 @@ public sealed record ProblemReport(string Id, DateTimeOffset At, string User, st
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string[]? Pending { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Delivery { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, int> DeliverySummary =>
+        (Delivery?.Values ?? Enumerable.Empty<string>()).Concat((Pending ?? []).Select(id =>
+            Delivery?.ContainsKey(id) == true ? null : "pending").OfType<string>())
+        .GroupBy(s => s).ToDictionary(g => g.Key, g => g.Count());
     public bool Queued => Pending is { Length: > 0 };
 }
 
@@ -86,7 +93,7 @@ public sealed partial class ReportService(SssOptions options, SessionService ses
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        if (!Enabled || !notifier.Has("reports")) return;
+        if (!Enabled) return;
         while (!ct.IsCancellationRequested)
         {
             try { await DeliverAsync(ct); }
@@ -112,12 +119,17 @@ public sealed partial class ReportService(SssOptions options, SessionService ses
                 var german = options.Notify.Language.Equals("de", StringComparison.OrdinalIgnoreCase);
                 List<KeyValuePair<string, string>> facts = [new(german ? "Art" : "Kind", CategoryName(r.Category, german)), .. r.Facts];
                 var title = german ? $"Problem gemeldet von {r.User}" : $"Problem reported by {r.User}";
-                var pending = await notifier.RetryReportsAsync(new Notice("reports", "warn", $"{title} #{r.Id[..8]}", r.Text.Length > 0 ? [r.Text] : [], facts), r.Pending!, ct);
+                var results = await notifier.RetryReportsAsync(new Notice("reports", "warn", $"{title} #{r.Id[..8]}", r.Text.Length > 0 ? [r.Text] : [], facts), r.Pending!, ct);
                 using (Enter())
                 {
                     // Preserve a concurrent close and never recreate a deleted report.
                     if (ReadFile(Path.Combine(Folder, r.Id + ".json")) is { } current)
-                        Save(current with { Pending = pending.Length == 0 ? null : pending });
+                    {
+                        var delivery = current.Delivery ?? [];
+                        foreach (var (id, status) in results) delivery[id] = status;
+                        var pending = results.Where(p => p.Value == "failed").Select(p => p.Key).ToArray();
+                        Save(current with { Pending = pending.Length == 0 ? null : pending, Delivery = delivery });
+                    }
                 }
             }
         }
@@ -143,16 +155,45 @@ public sealed partial class ReportService(SssOptions options, SessionService ses
     }
 
     /// <summary>Marks a report as done. False when it does not exist (any more).</summary>
-    public bool Close(string id, UserIdentity actor, string? ip, string? reason = null)
+    public bool Close(string id, UserIdentity actor, string? ip, string? reason = null) =>
+        CloseAudited(id, actor, ip, reason).Found;
+
+    public (bool Found, bool Audited, string? Operation) CloseAudited(string id, UserIdentity actor, string? ip, string? reason = null)
     {
-        if (!IdRegex().IsMatch(id)) return false;
+        if (!IdRegex().IsMatch(id)) return (false, true, null);
         using (Enter())
         {
-            if (ReadFile(Path.Combine(Folder, id + ".json")) is not { } r) return false;
-            if (r.DoneAt is not null) return true;
-            Save(r with { DoneAt = clock.GetUtcNow(), DoneBy = actor.Name });
-            audit.Write(new AuditEntry("problem-report:done", new UserIdentity(r.Sid, r.User), null, "success", ip, actor, reason, Detail: r.Category));
+            if (ReadFile(Path.Combine(Folder, id + ".json")) is not { } r) return (false, true, null);
+            if (r.DoneAt is not null) return (true, true, null);
+            var operation = Guid.NewGuid().ToString("N");
+            var entry = new AuditEntry("problem-report:done", new UserIdentity(r.Sid, r.User), null, "intent", ip, actor,
+                reason, Detail: id, Operation: operation);
+            if (!audit.TryWrite(entry, log)) throw new EditFailure("audit");
+            try { Save(r with { DoneAt = clock.GetUtcNow(), DoneBy = actor.Name }); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                audit.TryWrite(entry with { Result = "failed" }, log);
+                throw;
+            }
+            return (true, audit.TryWrite(entry with { Result = "success" }, log), operation);
         }
+    }
+
+    public bool CancelDelivery(string id, UserIdentity actor, string? ip)
+    {
+        if (!IdRegex().IsMatch(id) || !Directory.Exists(Folder)) return false;
+        using var sender = File.Open(Path.Combine(Folder, ".sender.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var lease = Enter();
+        if (ReadFile(Path.Combine(Folder, id + ".json")) is not { } report) return false;
+        if (!report.Queued) return true;
+        var operation = Guid.NewGuid().ToString("N");
+        var entry = new AuditEntry("problem-report:cancel-delivery", new(report.Sid, report.User), null, "intent", ip,
+            actor, Detail: id, Operation: operation);
+        if (!audit.TryWrite(entry, log)) throw new EditFailure("audit");
+        var delivery = report.Delivery ?? [];
+        foreach (var target in report.Pending!) delivery[target] = "cancelled";
+        Save(report with { Pending = null, Delivery = delivery });
+        audit.TryWrite(entry with { Result = "success" }, log);
         return true;
     }
 

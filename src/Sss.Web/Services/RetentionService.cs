@@ -3,7 +3,7 @@ using Sss.Web.Models;
 namespace Sss.Web.Services;
 
 /// <summary>Run even when collection or reporting is switched off. Each store has its own failure boundary.</summary>
-public sealed class RetentionService(ReportService reports, TrendService trend, TimeProvider clock, ILogger<RetentionService> log) : BackgroundService
+public sealed class RetentionService(ReportService reports, TrendService trend, TimeProvider clock, ILogger<RetentionService> log, ConfigEditor? editor = null) : BackgroundService
 {
     private volatile StatusCheck[] _checks = [];
     public IReadOnlyList<StatusCheck> Checks => _checks;
@@ -20,6 +20,7 @@ public sealed class RetentionService(ReportService reports, TrendService trend, 
             log.LogError(ex, "Could not determine the trend retention owner");
             _checks = [reportCheck, new("retention", false, ex.GetType().Name, "Trend")];
         }
+        if (editor is not null) _checks = [.. _checks, Run("Config", editor.CleanHistory)];
     }
 
     private StatusCheck Run(string store, Action clean)

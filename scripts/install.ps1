@@ -185,22 +185,84 @@ if ($exists -and -not (Test-Path (Join-Path $PhysicalPath 'Sss.Web.dll'))) {
     if ($foreign.Count -gt 0) { throw "$PhysicalPath is not empty and holds no SSS installation. The installation would delete its files. Use an empty or new folder (-PhysicalPath)." }
 }
 $previous = "$PhysicalPath.previous"
-if ($exists -and -not $WhatIfPreference) {
-    # keep the running version so a failed update can be undone
-    # the configuration may hold keys: it is not copied (a restore keeps the one in place anyway)
-    & robocopy $PhysicalPath $previous /MIR /XF sss.config.json sss.local.json sss.config.json.bak-* /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { Warn "Could not back up the current version to $previous (robocopy exit code $LASTEXITCODE)." }
-    foreach ($copy in 'sss.config.json', 'sss.local.json', 'sss.config.json.bak-*') { Remove-Item (Join-Path $previous $copy) -Force -ErrorAction SilentlyContinue }
+$rollbackReady = $false
+$deploymentStarted = $false
+$mirror = @('/MIR', '/XJ', '/R:2', '/W:2', '/XF', 'sss.config.json', 'sss.local.json', 'sss.config.json.bak-*', 'app_offline.htm',
+    '/XD', 'logs', 'data', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
+
+$statePath = Join-Path $PhysicalPath 'data'
+if ($Update -and -not $WhatIfPreference) {
+    $packageChecker = Join-Path $SourcePath 'Sss.Web.exe'
+    $effectiveState = & $packageChecker --config-data-directory $PhysicalPath
+    if ($LASTEXITCODE -ne 0 -or -not $effectiveState) { throw 'Cannot determine the effective SSS data directory before update.' }
+    $statePath = [string]$effectiveState
+    if ($statePath.StartsWith($PhysicalPath.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        $mirror += @('/XD', $statePath, (Join-Path $SourcePath $statePath.Substring($PhysicalPath.TrimEnd('\').Length + 1)))
+    } elseif ($statePath.TrimEnd('\') -ieq $PhysicalPath.TrimEnd('\')) {
+        throw 'Sss:DataDirectory must not be the same as the application directory during a mirrored update.'
+    }
+}
+function Copy-SssFiles($from, $to) {
+    & robocopy $from $to @mirror | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Robocopy failed with exit code $LASTEXITCODE ($from -> $to)." }
+}
+
+function Test-SssSmoke {
+    $hostName = [System.Net.Dns]::GetHostEntry([string]::Empty).HostName
+    $targets = @()
+    if (Get-WebBinding -Name $SiteName -Protocol 'https' -ErrorAction SilentlyContinue) { $targets += "https://$hostName/$AppPath/api/me" }
+    if (Get-WebBinding -Name $SiteName -Protocol 'http' -ErrorAction SilentlyContinue) { $targets += "http://localhost/$AppPath/api/me" }
+    foreach ($url in $targets) {
+        try {
+            $r = Invoke-WebRequest -Uri $url -UseDefaultCredentials -UseBasicParsing -TimeoutSec 60
+            if ($r.StatusCode -eq 200 -and ($r.Content | ConvertFrom-Json).refreshSeconds) {
+                Ok "GET $url -> $($r.StatusCode)"
+                return $true
+            }
+        } catch { Warn "GET $url failed: $($_.Exception.Message)" }
+    }
+    return $false
+}
+
+trap {
+    if (-not ($rollbackReady -and $deploymentStarted)) { break }
+    $updateError = $_.Exception.Message
+    try {
+        Set-Content -Path $offline -Value '<html><body>SSS is being restored.</body></html>' -Encoding UTF8
+        if ((Get-WebAppPoolState -Name $AppPoolName).Value -ne 'Stopped') { Stop-WebAppPool -Name $AppPoolName }
+        Copy-SssFiles $previous $PhysicalPath
+        Remove-Item -LiteralPath $offline -Force
+        Start-WebAppPool -Name $AppPoolName
+        if (-not (Test-SssSmoke)) { throw 'The restored installation did not pass the smoke test.' }
+    } catch {
+        throw "Update failed ($updateError). Rollback could not be verified ($($_.Exception.Message)). Keep this node out of rotation. The previous application files are in $previous. Restore them with the pool stopped, preserve configuration and data, then start the pool and check /api/me and the IIS event log."
+    }
+    throw "Update failed ($updateError). The previous installation was restored and passed the smoke test."
+}
+
+if ($Update -and -not $WhatIfPreference -and $PSCmdlet.ShouldProcess($previous, 'Back up and verify the installed application')) {
+    if ((Test-Path -LiteralPath $previous) -and ((Get-Item -LiteralPath $previous -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The rollback directory is a reparse point.'
+    }
+    New-Item -ItemType Directory -Force -Path $previous | Out-Null
+    foreach ($pattern in 'sss.config.json', 'sss.local.json', 'sss.config.json.bak-*') {
+        Get-ChildItem -LiteralPath $previous -Filter $pattern -File -Force | Remove-Item -Force
+    }
+    Copy-SssFiles $PhysicalPath $previous
+    & robocopy $PhysicalPath $previous @mirror /L | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Backup verification failed (robocopy exit code $LASTEXITCODE). Update aborted." }
+    $rollbackReady = $true
 }
 if ($PSCmdlet.ShouldProcess($PhysicalPath, 'Copy application files')) {
+    if ($Update -and -not $rollbackReady) { throw 'The update requires a verified backup.' }
+    $deploymentStarted = $true
     New-Item -ItemType Directory -Force -Path $PhysicalPath | Out-Null
     if ($exists) {
         Set-Content -Path $offline -Value '<html><body>SSS is being updated. Please try again in a moment.</body></html>' -Encoding UTF8
         Start-Sleep -Seconds 3
     }
     try {
-        & robocopy $SourcePath $PhysicalPath /MIR /XF sss.config.json sss.local.json sss.config.json.bak-* app_offline.htm /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null
-        if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
+        Copy-SssFiles $SourcePath $PhysicalPath
     } finally {
         Remove-Item $offline -Force -ErrorAction SilentlyContinue
     }
@@ -211,6 +273,7 @@ if ($PSCmdlet.ShouldProcess($PhysicalPath, 'Copy application files')) {
 
 $configPath = Join-Path $PhysicalPath 'sss.config.json'
 if ($Update) {
+    if (-not $deploymentStarted -and -not $WhatIfPreference) { return }
     Ok 'Update mode: configuration, app pool and permissions stay unchanged'
     if ($PSCmdlet.ShouldProcess($AppPoolName, 'Restart app pool')) { Restart-WebAppPool -Name $AppPoolName }
 }
@@ -251,6 +314,7 @@ if ((Test-Path $checker) -and -not $WhatIfPreference) {
         elseif ([string]$l -like '`[WARN*') { Write-Host "    $l" -ForegroundColor Yellow }
         else { Write-Host "    $l" }
     }
+    if ($checkCode -ne 0 -and $Update) { throw 'The updated application rejected the configuration.' }
     if ($checkCode -ne 0) { Warn 'The configuration has errors; SSS would not start. Fix sss.config.json and run .\Test-SssConfig.ps1 to check it again.' }
 }
 
@@ -362,10 +426,26 @@ if ($identity -and $PSCmdlet.ShouldProcess($PhysicalPath, 'Restrict configuratio
 
 if ($ConfigEditor -and $PSCmdlet.ShouldProcess($PhysicalPath, 'Allow the SSS identity to replace existing configuration files')) {
     if (-not $identity) { throw 'Cannot determine the application pool identity.' }
-    $store = Join-Path $PhysicalPath 'data\config-editor'
-    New-Item -ItemType Directory -Force -Path $store | Out-Null
-    & icacls $store /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "${identity}:(OI)(CI)M" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot protect the configuration backup directory.' }
+    $checker = Join-Path $PhysicalPath 'Sss.Web.exe'
+    $editorData = & $checker --config-data-directory
+    if ($LASTEXITCODE -ne 0 -or -not $editorData) { throw 'Cannot determine Sss:DataDirectory for the editor.' }
+    $folders = @(Join-Path $editorData 'config-editor')
+    if ([IO.Path]::GetPathRoot($editorData) -ine [IO.Path]::GetPathRoot($PhysicalPath)) { $folders += $PhysicalPath.TrimEnd('\') + '.editor-stage' }
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $admins = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
+    $acl.SetOwner($admins)
+    foreach ($entry in @(@('S-1-5-18','FullControl'), @('S-1-5-32-544','FullControl'), @($identity,'Modify'))) {
+        $sid = if ($entry[0] -match '^S-1-') { New-Object Security.Principal.SecurityIdentifier($entry[0]) }
+            else { (New-Object Security.Principal.NTAccount($entry[0])).Translate([Security.Principal.SecurityIdentifier]) }
+        $rule = New-Object Security.AccessControl.FileSystemAccessRule($sid, $entry[1], 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $acl.AddAccessRule($rule)
+    }
+    foreach ($folder in $folders) {
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+        if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'An editor directory is a reparse point.' }
+        Set-Acl -LiteralPath $folder -AclObject $acl
+    }
     foreach ($name in 'sss.config.json', 'sss.local.json') {
         $file = Join-Path $PhysicalPath $name
         if (Test-Path -LiteralPath $file) {
@@ -385,32 +465,9 @@ if ($PSCmdlet.ShouldProcess($AppPoolName, 'Start app pool')) {
 # ---------------------------------------------------------------------------------------------
 if (-not $SkipSmokeTest -and -not $WhatIfPreference) {
     Step 'Smoke test'
-    # The certificate matches the server's host name, not "localhost", so test with the host name.
-    $hostName = [System.Net.Dns]::GetHostEntry([string]::Empty).HostName
-    $targets = @()
-    if ($httpsBinding) { $targets += "https://$hostName/$AppPath/api/me" }
-    if (Get-WebBinding -Name $SiteName -Protocol 'http' -ErrorAction SilentlyContinue) { $targets += "http://localhost/$AppPath/api/me" }
-    $passed = $false
-    foreach ($url in $targets) {
-        try {
-            $r = Invoke-WebRequest -Uri $url -UseDefaultCredentials -UseBasicParsing -TimeoutSec 60
-            Ok "GET $url -> $($r.StatusCode) $($r.Content)"
-            $passed = $true
-            break
-        } catch {
-            Warn "GET $url failed: $($_.Exception.Message)"
-        }
-    }
-    if (-not $passed -and $Update -and (Test-Path $previous)) {
-        Warn 'The updated version does not answer. Restoring the previous version.'
-        Set-Content -Path $offline -Value '<html><body>SSS is being restored.</body></html>' -Encoding UTF8
-        try { & robocopy $previous $PhysicalPath /MIR /XF sss.config.json sss.local.json sss.config.json.bak-* app_offline.htm /XD logs data /NFL /NDL /NJH /NJS /NP | Out-Null }
-        finally { Remove-Item $offline -Force -ErrorAction SilentlyContinue }
-        Restart-WebAppPool -Name $AppPoolName
-        throw 'Update failed and was rolled back. The previous version is running again.'
-    }
-    if (-not $passed) {
-        Write-Host '    Open the page in a browser using the server host name, and check the Windows event log (source "IIS AspNetCore Module V2").'
+    if (-not (Test-SssSmoke)) {
+        if ($Update) { throw 'The updated application did not pass the smoke test.' }
+        Warn 'Open the page in a browser using the server host name and check the IIS event log.'
     }
 }
 

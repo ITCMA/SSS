@@ -74,6 +74,16 @@ Check 'Sync-SssConfig compares configurations independent of layout and key orde
         Assert (@(Get-Differences $a $b).Count -eq 0) 'layout and key order must not matter'
         $diff = @(Get-Differences $a $c)
         Assert ($diff.Count -eq 1 -and $diff[0] -eq 'Quality') "expected only Quality to differ, got: $($diff -join ',')"
+        Set-Content (Join-Path $tmp 'b.json') '{"Sss":{"Provider":"citrix","Quality":{"RttWarnMs":80,"RttCritMs":150},"Citrix":{"Controllers":["a","b"]}}}'
+        Assert ((Get-Differences $a (Read-Config (Join-Path $tmp 'b.json'))) -eq 'Provider') 'case-only change missed'
+        Set-Content (Join-Path $tmp 'b.json') '{"Sss":{"Provider":"Citrix","Quality":{"RttWarnMs":"80","RttCritMs":150},"Citrix":{"Controllers":["a","b"]}}}'
+        Assert ((Get-Differences $a (Read-Config (Join-Path $tmp 'b.json'))) -eq 'Quality') 'type change missed'
+        Set-Content (Join-Path $tmp 'b.json') '{"Sss":{ broken }}'
+        Assert ((Get-Differences $a (Read-Config (Join-Path $tmp 'b.json'))) -eq '(invalid JSON)') 'invalid JSON treated as a comparable file'
+        Set-Content (Join-Path $tmp 'b.json') @'
+{"Sss":{/* example */"Provider":"Citrix","Quality":{"RttWarnMs":80,"RttCritMs":150,},"Citrix":{"Controllers":["a","b"]}}}
+'@
+        Assert (@(Get-Differences $a (Read-Config (Join-Path $tmp 'b.json'))).Count -eq 0) 'comments or trailing commas changed comparison'
         Assert (@(Get-Differences $a $null) -contains '(file missing)') 'missing file not reported'
     } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }

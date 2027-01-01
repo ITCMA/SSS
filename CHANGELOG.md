@@ -2,6 +2,24 @@
 
 All notable changes to SSS. The project follows [Semantic Versioning](docs/COMPATIBILITY.md); versions below 1.0.0 could change configuration keys between minor versions, and every such change is listed here.
 
+## 1.0.6 - 2027-01-01
+
+### Fixed
+
+- Installed release notes are embedded in the application and available from the Status page after IIS installation.
+- F10. IIS updates require a verified backup. Copy, configuration and smoke-test failures trigger rollback. The previous installation is reported as restored only after its smoke test passes.
+- F11, SEC02. Configuration edits and report closes check local audit availability before writing. Audit intent and outcome share an operation ID. The portal reports a completed write even if the outcome entry fails. Text and list values are masked in audit details.
+- F12–F14, SEC01. Farm comparisons preserve value case and JSON types. Rollout stages and validates the reference with the target overrides, verifies the health probe using the effective data directory and keeps protected, encrypted backups with configurable retention.
+- F15–F16. The editor reports file, backup, key and audit readiness. It distinguishes pending portal changes from external edits and invalid configuration.
+- F17. Reports keep delivery outcomes for successful, retrying, removed and cancelled destinations. Removed recipients are never replaced with new ones on existing reports.
+
+### Added
+
+- PROD01–02. A dedicated configuration editor with grouped controls, source and default values, row add and delete actions, and protected history with comparison and restore.
+- PROD03–04. Local IP and site diagnostics, map coverage statistics and an optional offline City MMDB import with server validation and a previous database backup.
+- PROD05–07. Status summary and Citrix probe timing, plus a previewable local diagnostics export containing aggregated, allowlisted values.
+- PROD08. Installed release notes and local SHA-256 verification against an administrator-supplied digest. IIS updates still run through the installer.
+
 ## 1.0.5 - 2026-12-25
 
 Includes the fixes from the internal 1.0.4 builds. Upgrade directly from 1.0.3. Update all servers sharing a reports folder together. Existing reports remain readable and are not resent. No configuration change is required. See [upgrade and rollback](docs/OPERATIONS.md).

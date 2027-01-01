@@ -8,43 +8,123 @@ public sealed record CityEstimate(string Country, string City, double Latitude, 
 /// <summary>One read-only local database per process. No network client or address logging.</summary>
 public sealed class OfflineCity : IDisposable
 {
-    private readonly Reader? _reader;
-    private readonly ILogger<OfflineCity> _log;
-    private long _lookups, _hits;
-    public long Lookups => Interlocked.Read(ref _lookups);
-    public long Hits => Interlocked.Read(ref _hits);
-    public string? DatabaseType { get; }
-    public string? BuiltUtc { get; }
-    public bool FileFound { get; }
+    public const int ImportLimit = 256 * 1024 * 1024;
+    private readonly object gate = new();
+    private readonly SemaphoreSlim importing = new(1, 1);
+    private Reader? reader;
+    private readonly ILogger<OfflineCity> log;
+    private readonly string path;
+    private readonly bool enabled;
+    private DateTime loadedWriteTime;
+    private long lookups, hits;
+    public long Lookups => Interlocked.Read(ref lookups);
+    public long Hits => Interlocked.Read(ref hits);
+    public string? DatabaseType { get; private set; }
+    public string? BuiltUtc { get; private set; }
+    public bool FileFound => File.Exists(path);
+    public string Status { get; private set; } = "off";
+
     public Sss.Web.Models.StatusCheck Check() => new("geoip", Status is "ready" or "off",
         $"MMDB {Status} · file={(FileFound ? "yes" : "no")} · {DatabaseType ?? "-"} · UTC {BuiltUtc ?? "-"} · hits/lookups={Hits}/{Lookups}");
 
-    public string Status { get; private set; } = "off";
-
     public OfflineCity(bool enabled, string data, ILogger<OfflineCity> log)
     {
-        _log = log;
-        var path = Path.Combine(data, "geo", "city.mmdb");
-        FileFound = File.Exists(path);
+        this.log = log;
+        this.enabled = enabled;
+        path = Path.Combine(data, "geo", "city.mmdb");
+        Reload();
+    }
+
+    private void Reload()
+    {
         if (!enabled) return;
         try
         {
-            var reader = new Reader(path);
-            if (!reader.Metadata.DatabaseType.Contains("city", StringComparison.OrdinalIgnoreCase))
+            loadedWriteTime = File.GetLastWriteTimeUtc(path);
+            using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var next = new Reader(input);
+            if (!IsCity(next))
             {
-                reader.Dispose();
+                next.Dispose();
                 Status = "invalid";
                 return;
             }
-            DatabaseType = reader.Metadata.DatabaseType;
-            BuiltUtc = reader.Metadata.BuildDate.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
-            _reader = reader;
+            reader?.Dispose();
+            reader = next;
+            DatabaseType = next.Metadata.DatabaseType;
+            BuiltUtc = BuildDate(next);
             Status = "ready";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDatabaseException or ArgumentException)
         {
             Status = "unavailable";
             log.LogWarning("Offline city database unavailable ({Type})", ex.GetType().Name);
+        }
+    }
+
+    private static bool IsCity(Reader db) => db.Metadata.DatabaseType.Contains("city", StringComparison.OrdinalIgnoreCase);
+    private static string BuildDate(Reader db) =>
+        db.Metadata.BuildDate.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+
+    public async Task<object> ImportAsync(Stream input, bool install, string? revision, CancellationToken ct)
+    {
+        if (!await importing.WaitAsync(0, ct)) throw new EditFailure("conflict");
+        var folder = Path.GetDirectoryName(path)!;
+        var stage = Path.Combine(folder, ".city-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var backup = Path.Combine(folder, "city.previous.mmdb");
+            var lockPath = Path.Combine(folder, ".city.lock");
+            foreach (var file in new[] { folder, path, backup, lockPath })
+                if (new FileInfo(file).LinkTarget is not null) throw new EditFailure("readonly");
+            using var lease = File.Open(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            await using (var output = File.Open(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                var buffer = new byte[65536];
+                long total = 0;
+                int count;
+                while ((count = await input.ReadAsync(buffer, ct)) != 0)
+                {
+                    total += count;
+                    if (total > ImportLimit) throw new EditFailure("size");
+                    await output.WriteAsync(buffer.AsMemory(0, count), ct);
+                }
+                output.Flush(true);
+            }
+            var info = new FileInfo(path);
+            var current = info.Exists ? $"{info.Length}-{info.LastWriteTimeUtc.Ticks}" : "none";
+            string? existingBuild = null;
+            if (info.Exists)
+            {
+                try { using var existing = new Reader(path, FileAccessMode.MemoryMapped); existingBuild = BuildDate(existing); }
+                catch (Exception ex) when (ex is InvalidDatabaseException or ArgumentException or IOException) { }
+            }
+            string build, type;
+            using (var next = new Reader(stage, FileAccessMode.MemoryMapped))
+            {
+                if (!IsCity(next) || next.Metadata.BuildDate > DateTime.UtcNow.AddDays(1)) throw new EditFailure("invalid");
+                build = BuildDate(next);
+                type = next.Metadata.DatabaseType;
+                // Exercise both address families supported by City databases before installing.
+                _ = next.Find<Dictionary<string, object>>(IPAddress.Parse("8.8.8.8"));
+                if (next.Metadata.IPVersion == 6) _ = next.Find<Dictionary<string, object>>(IPAddress.Parse("2001:4860:4860::8888"));
+            }
+            if (install)
+            {
+                if (revision != current) throw new EditFailure("conflict");
+                lock (gate)
+                {
+                    if (info.Exists) File.Replace(stage, path, backup);
+                    else File.Move(stage, path);
+                    Reload();
+                }
+            }
+            return new { current, existingBuild, build, type, status = Status };
+        }
+        finally
+        {
+            try { if (File.Exists(stage)) File.Delete(stage); } finally { importing.Release(); }
         }
     }
 
@@ -61,22 +141,28 @@ public sealed class OfflineCity : IDisposable
             && !(b[0] == 203 && b[1] == 0 && b[2] == 113);
     }
 
-    public CityEstimate? Find(string? address)
+    public CityEstimate? Find(string? address) => Find(address, true);
+
+    public CityEstimate? Find(string? address, bool count)
     {
-        if (_reader is null || !IPAddress.TryParse(address, out var ip) || !Public(ip)) return null;
-        try
+        if (!enabled || !IPAddress.TryParse(address, out var ip) || !Public(ip)) return null;
+        lock (gate)
         {
-            Interlocked.Increment(ref _lookups);
-            var row = _reader.Find<Dictionary<string, object>>(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip);
-            var estimate = Decode(row);
-            if (estimate is not null) Interlocked.Increment(ref _hits);
-            return estimate;
-        }
-        catch (Exception ex)
-        {
-            if (Status != "invalid") _log.LogWarning("Offline city lookup failed ({Type})", ex.GetType().Name);
-            Status = "invalid";
-            return null;
+            if (File.GetLastWriteTimeUtc(path) != loadedWriteTime) Reload();
+            if (reader is null) return null;
+            try
+            {
+                if (count) Interlocked.Increment(ref lookups);
+                var estimate = Decode(reader.Find<Dictionary<string, object>>(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip));
+                if (estimate is not null && count) Interlocked.Increment(ref hits);
+                return estimate;
+            }
+            catch (Exception ex) when (ex is InvalidDatabaseException or ArgumentException or IOException)
+            {
+                if (Status != "invalid") log.LogWarning("Offline city lookup failed ({Type})", ex.GetType().Name);
+                Status = "invalid";
+                return null;
+            }
         }
     }
 
@@ -91,5 +177,5 @@ public sealed class OfflineCity : IDisposable
         return new(cc, city, lat, lon);
     }
 
-    public void Dispose() => _reader?.Dispose();
+    public void Dispose() => reader?.Dispose();
 }

@@ -289,6 +289,34 @@ public class OfflineTests
     }
 
     [Fact]
+    public async Task Invalid_database_import_leaves_the_existing_file_in_place()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(dir.CreateSubdirectory("geo").FullName, "city.mmdb");
+            await File.WriteAllTextAsync(path, "old");
+            using var db = new OfflineCity(false, dir.FullName, Microsoft.Extensions.Logging.Abstractions.NullLogger<OfflineCity>.Instance);
+            using var candidate = new MemoryStream("invalid database"u8.ToArray());
+            await Assert.ThrowsAsync<MaxMind.Db.InvalidDatabaseException>(() => db.ImportAsync(candidate, true, "none", default));
+            Assert.Equal("old", await File.ReadAllTextAsync(path));
+            Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp"));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void Diagnostic_network_matches_are_ordered_by_specificity()
+    {
+        var sites = new NetworkPlaces([
+            new LocationOptions { Name = "General", Networks = ["10.0.0.0/8"] },
+            new LocationOptions { Name = "Specific", Networks = ["10.20.30.0/24", "10.20.0.0/16"] }
+        ]);
+        Assert.Equal(["Specific", "General"], sites.Matches("::ffff:10.20.30.40").Select(site => site.Name));
+        Assert.Empty(sites.Matches("garbage"));
+    }
+
+    [Fact]
     public void City_database_needs_complete_records()
     {
         var row = new Dictionary<string, object>

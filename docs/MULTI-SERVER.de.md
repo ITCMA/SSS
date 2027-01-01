@@ -62,15 +62,17 @@ Server, die einander nicht kennen, laufen unbemerkt auseinander: einer hat eine 
 - **Abweichung:** Die Konfiguration, die die meisten Online-Server haben, ist die Referenz; ein Server mit einer anderen wird markiert, samt den **Abschnitten, die sich unterscheiden** (`Citrix`, `Quality` ...). Leerraum und Schlüsselreihenfolge spielen keine Rolle, die Reihenfolge von Listeneinträgen schon (sie ist die Failover-Reihenfolge). Dasselbe gilt für eine andere Version.
 - Aus `sss.local.json` werden nur Schlüssel*namen* gezeigt, nie Werte.
 
-`.\Sync-SssConfig.ps1 -Servers iis01,iis02,iis03` vergleicht die Dateien auf den Servern (ändert nichts). Mit `-Apply` (und `-ReferenceFile` für eine Datei aus deinem Konfigurations-Repository) rollt es die Referenz Server für Server aus: Sicherung, Ausleiten, Kopieren, App-Pool recyceln. Die Sicherung (`sss.config.json.bak-<Zeit>`) kann Schlüssel enthalten, deshalb können normale lokale Benutzer sie nicht lesen. Es braucht die administrative Freigabe (`\\Server\C$`) und WinRM für das Recyceln. Eine Alternative ist jede Konfigurationsverwaltung, die ihr schon habt (DSC, Ansible, eine Datei-Einstellung per GPO): der Fingerabdruck zeigt, ob es geklappt hat.
+`.\Sync-SssConfig.ps1` vergleicht lesend über die administrativen Freigaben. Die Ausgabe nennt abweichende Abschnitte, ohne Werte anzuzeigen. Für den Rollout zuerst alle Zielserver auf 1.0.6 aktualisieren. WinRM und direkte HTTPS-Health-Endpunkte je Knoten müssen erreichbar sein.
 
-### Ausleiten
+```powershell
+$health = @{ iis01 = 'https://iis01.example.org/sss/healthz'; iis02 = 'https://iis02.example.org/sss/healthz' }
+.\Sync-SssConfig.ps1 -Servers iis01,iis02 -ReferenceFile .\sss.config.json -Apply -HealthUrls $health -DrainSeconds 60
+```
 
-Solange die Datei `data\drain.flag` existiert, antwortet `GET /healthz` mit `503 {"status":"draining"}`, der Load Balancer nimmt den Server also heraus, bevor du aktualisierst. Datei anlegen, ein paar Probe-Intervalle warten, aktualisieren (`install.ps1 -Update` oder `Sync-SssConfig.ps1`); der Neustart der Anwendung beendet das Ausleiten. `Sync-SssConfig.ps1 -DrainSeconds` macht das selbst.
+Der Server prüft die bereitgestellte Referenz gegen das SSS-Schema und gegen seine lokale Überschreibung. Er ermittelt `Sss:DataDirectory`, bestätigt über `/healthz` den Status `draining`, wartet die Ausleitungszeit ab und ersetzt die gemeinsame Datei atomar. Nach dem IIS-Neustart prüft das Skript die Wiederaufnahme, bevor es den nächsten Server bearbeitet. Bei Fehlern stoppt der Rollout. `-NoRestart` lässt einen einzelnen Knoten bis zum manuellen Neustart ausgeleitet.
 
-### Metriken
+Vor dem Ersetzen liegt ein maschinengebundenes DPAPI-Backup in `<Installationsordner>.config-backups` mit Zugriff für SYSTEM und Administratoren. `-BackupRetentionDays` bestimmt die Bereinigung bei erfolgreichen Rollouts (Standard 30). Auf demselben Knoten kann ein Administrator eine Sicherung mit `[Security.Cryptography.ProtectedData]::Unprotect(bytes, $null, 'LocalMachine')` entschlüsseln. Stelle sie bei gestopptem Pool in der geschützten Zieldatei wieder her und prüfe vor Freigabe den Health-Endpunkt. Bewahre für einen Serververlust zusätzlich eine unabhängige, geschützte Sicherung auf.
 
-`Sss:Metrics:Enabled` = `true` stellt `GET /metrics` im Prometheus-Textformat bereit (Controller up/Latenz/Fehler, Zustand der Audit-Ziele, Server online/fehlend/abweichend, Audit-Ereignisse je Art). Es enthält keine personenbezogenen Daten. Der IIS muss für den Pfad anonymen Zugriff erlauben (`install.ps1 -Update -MetricsEndpoint`), und SSS antwortet nur den Adressen in `Sss:Metrics:AllowedIps` (und dem Server selbst).
 
 ## Weitere Abhängigkeiten
 

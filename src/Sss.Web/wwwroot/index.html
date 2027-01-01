@@ -113,11 +113,39 @@
         <h2 id="sys-h" data-i18n="statusTitle">System status</h2>
         <span class="fresh"><span class="age muted"></span><button type="button" id="sys-refresh" class="refreshbtn" data-i18n="refresh">Refresh</button></span>
       </div>
+      <div id="admin-summary" class="rowactions"></div>
+      <details class="fold">
+        <summary data-i18n="probeTitle"></summary>
+        <button type="button" id="connectivity-load" data-i18n="refresh"></button>
+        <div id="connectivity-detail" role="status"></div>
+      </details>
+      <details class="fold" id="admin-tools">
+        <summary data-i18n="adminTools">Diagnostics and updates</summary>
+        <div class="rowactions">
+          <button type="button" id="diag-preview" data-i18n="diagPreview"></button>
+          <button type="button" id="diag-save" data-i18n="diagSave" disabled></button>
+        </div>
+        <pre id="diag-report" hidden></pre>
+        <h3 data-i18n="updateCheck"></h3>
+        <p id="update-version"></p>
+        <p><a href="api/helpdesk/release-notes" target="_blank" rel="noopener" data-i18n="updateNotes"></a> ·
+          <a href="https://github.com/ITCMA/SSS/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="updateOnline"></a></p>
+        <label><span data-i18n="updateZip"></span> <input type="file" id="update-zip" accept=".zip"></label>
+        <label><span data-i18n="updateHash"></span> <input id="update-hash" maxlength="64" pattern="[a-fA-F0-9]{64}"></label>
+        <button type="button" id="update-verify" data-i18n="updateVerify"></button>
+        <p id="update-result" role="status"></p>
+      </details>
       <div class="table-wrap"><table id="sys-table"><caption class="sr" data-i18n="statusTitle"></caption><thead></thead><tbody></tbody></table></div>
       <details id="cfg" class="cfg">
         <summary data-i18n="cfgTitle">Effective configuration</summary>
-        <p id="geo-state" role="status"></p>
+        <div class="rowactions">
+          <button type="button" id="cfg-toggle" data-i18n="cfgOpen" aria-pressed="false"></button>
+        </div>
         <p class="muted" data-i18n="cfgHint"></p>
+        <p id="cfg-access" class="muted" data-i18n="cfgAccess" hidden></p>
+        <div id="cfg-workspace" hidden>
+        <p data-i18n="cfgScope"></p>
+        <ul id="cfg-resources"></ul>
         <div class="rowactions">
           <button type="button" id="cfg-export" data-i18n="cfgExport" disabled></button>
           <button type="button" id="cfg-reset" data-i18n="cfgReset"></button>
@@ -132,14 +160,31 @@
         </div>
         <p id="cfg-feedback" role="status"></p>
         <pre id="cfg-preview" hidden></pre>
+        <button type="button" id="cfg-external" data-i18n="cfgValidateExternal" hidden></button>
+        <div id="cfg-groups"></div>
+        <details class="fold">
+          <summary data-i18n="cfgHistory"></summary>
+          <div id="cfg-history"></div>
+          <pre id="cfg-history-diff" hidden></pre>
+        </details>
+        </div>
         <details class="fold">
           <summary data-i18n="geoTools"></summary>
+          <p id="geo-state" role="status"></p>
+          <label><span data-i18n="geoAddress"></span> <input id="geo-address" maxlength="64" autocomplete="off"></label>
+          <button type="button" id="geo-check" data-i18n="geoCheck"></button>
+          <button type="button" id="geo-stats" data-i18n="geoStats"></button>
+          <pre id="geo-diagnosis" hidden></pre>
           <p data-i18n="geoInstall"></p>
           <p><a href="https://db-ip.com/db/download/ip-to-city-lite" target="_blank" rel="noopener noreferrer" data-i18n="geoDownload"></a></p>
           <label>MMDB / MMDB.GZ <input id="geo-file" type="file" accept=".mmdb,.gz"></label>
           <button type="button" id="geo-save" data-i18n="geoSave"></button>
+          <button type="button" id="geo-prepare" data-i18n="geoPrepare"></button>
+          <button type="button" id="geo-apply" data-i18n="geoApply" disabled></button>
           <p id="geo-result" role="status"></p>
         </details>
+        <details class="fold" id="cfg-expert" open>
+        <summary data-i18n="cfgExpert"></summary>
         <div class="toolbar">
           <label class="grow"><span class="sr" data-i18n="filter">Filter</span><input id="cfg-filter" type="search" autocomplete="off" data-i18n-ph="filterPlaceholder"></label>
           <label class="inline"><span class="sr" data-i18n="colSource">Source</span><select id="cfg-source"></select></label>
@@ -147,6 +192,7 @@
         </div>
         <div class="table-wrap"><table id="cfg-table"><caption class="sr" data-i18n="cfgTitle"></caption><thead></thead><tbody></tbody></table></div>
         <p id="cfg-none" class="muted" hidden data-i18n="auditNone">Nothing found.</p>
+        </details>
       </details>
     </section>
 

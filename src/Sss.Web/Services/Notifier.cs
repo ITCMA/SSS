@@ -42,11 +42,13 @@ public sealed class Notifier(NotifyOptions options, ILogger<Notifier> log, HttpM
 
     public string[] ReportTargets() => Destinations(new("reports", "", "", [], []), default).Select(d => d.Id).Distinct().ToArray();
 
-    public async Task<string[]> RetryReportsAsync(Notice n, string[] pending, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<string, string>> RetryReportsAsync(Notice n, string[] pending, CancellationToken ct)
     {
-        var jobs = Destinations(n, ct).DistinctBy(d => d.Id).Where(d => pending.Contains(d.Id))
-            .Select(async d => (d.Id, Ok: await TryAsync(d.Name, d.Send, ct)));
-        return (await Task.WhenAll(jobs)).Where(x => !x.Ok).Select(x => x.Id).ToArray();
+        var targets = Destinations(n, ct).DistinctBy(d => d.Id).ToDictionary(d => d.Id);
+        var results = await Task.WhenAll(pending.Distinct().Select(async id => (id,
+            Status: !targets.TryGetValue(id, out var target) ? "removed" :
+                await TryAsync(target.Name, target.Send, ct) ? "delivered" : "failed")));
+        return results.ToDictionary(x => x.id, x => x.Status);
     }
 
     /// <summary>True when at least one destination took the message.</summary>

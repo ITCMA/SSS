@@ -35,6 +35,8 @@ public sealed partial class ControllerDirectory
     private List<ControllerInfo> _discovered = [];
     private string? _active;
     private int _round;
+    private long _activeChanges;
+    public long ActiveChanges { get { lock (_gate) return _activeChanges; } }
 
     public ControllerDirectory(CitrixOptions o, string dataDirectory, TimeProvider clock, ILogger? log = null, Func<int, int>? random = null)
     {
@@ -101,6 +103,7 @@ public sealed partial class ControllerDirectory
             h.OpenUntil = null;
             h.LastOk = _clock.GetUtcNow();
             if (latencyMs is { } ms) h.EwmaMs = h.EwmaMs is { } e ? 0.7 * e + 0.3 * ms : ms;
+            if (_active is not null && !_active.Equals(name, StringComparison.OrdinalIgnoreCase)) _activeChanges++;
             _active = name;
         }
     }

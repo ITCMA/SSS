@@ -1291,6 +1291,16 @@
           },
           "additionalProperties": false
         },
+        "ConfigHistoryLimit": {
+          "description": "Maximum number of protected configuration versions retained by the web editor (1–50).",
+          "type": "integer",
+          "default": 10
+        },
+        "ConfigBackupRetentionDays": {
+          "description": "Retention in days for protected configuration versions (1–365).",
+          "type": "integer",
+          "default": 30
+        },
         "DataDirectory": {
           "description": "Folder for state SSS keeps between restarts (forwarding positions, controller cache, drain flag). Relative paths are based on the app directory; the app pool identity needs write access.",
           "type": "string",

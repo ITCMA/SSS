@@ -9,7 +9,7 @@ namespace Sss.Web.Services;
 /// (the helpdesk) acted on it, <c>Reason</c> carries the ticket number or reason the helpdesk entered, <c>Detail</c> what was
 /// asked for (search text, process id, message text).</summary>
 public sealed record AuditEntry(string Action, UserIdentity User, string? SessionUid, string Result, string? RemoteIp,
-    UserIdentity? Actor = null, string? Reason = null, string? Detail = null);
+    UserIdentity? Actor = null, string? Reason = null, string? Detail = null, string? Operation = null);
 
 /// <summary>Audit trail. Every line says who did what to whom, when, from where, on which server and in which request; see
 /// <see cref="JsonlStream"/> for the file format. The local file is always written first; <see cref="AuditForwarder"/> copies
@@ -22,6 +22,17 @@ public sealed class AuditLog(JsonlStream stream, TimeProvider clock, Func<(strin
         : this(new JsonlStream(directory, "audit", clock, perServerFiles), clock) { }
 
     public JsonlStream Stream => stream;
+
+    public bool TryWrite(AuditEntry entry, ILogger logger)
+    {
+        try { Write(entry); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError("Audit write failed for {Action} ({Operation}, {Result}): {ErrorType}",
+                entry.Action, entry.Operation, entry.Result, ex.GetType().Name);
+            return false;
+        }
+    }
 
     public void Write(AuditEntry e)
     {
@@ -45,6 +56,7 @@ public sealed class AuditLog(JsonlStream stream, TimeProvider clock, Func<(strin
             detail = e.Detail,
             server = Environment.MachineName,
             requestId,
+            operation = e.Operation,
         }, Json);
         stream.Append(line);
         Metrics.Count("sss_audit_events_total", "action", e.Action.Split(':')[0]);

@@ -55,6 +55,12 @@ public sealed class SssOptions
     /// <summary>"Report a problem" for users.</summary>
     public ReportOptions Reports { get; set; } = new();
 
+    /// <summary>Maximum number of protected configuration versions retained by the web editor (1–50).</summary>
+    public int ConfigHistoryLimit { get; set; } = 10;
+
+    /// <summary>Retention in days for protected configuration versions (1–365).</summary>
+    public int ConfigBackupRetentionDays { get; set; } = 30;
+
     /// <summary>Folder for state SSS keeps between restarts (forwarding positions, controller cache, drain flag).
     /// Relative paths are based on the app directory; the app pool identity needs write access.</summary>
     public string DataDirectory { get; set; } = "data";

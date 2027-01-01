@@ -33,12 +33,14 @@ assert.deepEqual(patch, { Sss: { Environment: { OfflineGeoIp: true }, RefreshSec
   console.log('Offline map, clustering, draft export and gzip checks passed.');
 })().catch(err => { console.error(err); process.exitCode = 1; });
 
-// Exercise the input event used by each schema widget without a browser.
+// Exercise adding, editing and removing a list entry through the schema widget.
+ctx.t = key => key;
 ctx.el = (tag, props, ...children) => ({ tag, ...props, children, setAttribute() {},
+  append(...items) { this.children.push(...items); },
+  replaceChildren(...items) { this.children = items; },
   addEventListener(event, callback) { this[event] = callback; } });
 for (const [schema, text, expected] of [
   [{ type: 'string' }, 'test', 'test'],
-  [{ type: 'array' }, 'first\r\n second\n', ['first', 'second']],
   [{ type: 'string', enum: ['Office', 'Home'] }, 'Home', 'Home']
 ]) {
   let result;
@@ -46,5 +48,18 @@ for (const [schema, text, expected] of [
   if (schema.enum) assert.equal(widget.tag, 'select');
   widget.value = text;
   widget.input();
-  assert.equal(JSON.stringify(result), JSON.stringify(expected));
+  assert.equal(result, expected);
 }
+let result;
+const list = ctx.editControl('field', { type: 'array', items: { type: 'string' } },
+  ['first'], value => { result = value; });
+list.children.at(-1).onclick();
+assert.equal(typeof result, 'symbol');
+const [added, removeAdded] = list.children[1].children;
+added.value = 'second';
+added.input();
+assert.equal(JSON.stringify(result), '["first","second"]');
+removeAdded.onclick();
+assert.equal(JSON.stringify(result), '["first"]');
+list.children[0].children[1].onclick();
+assert.equal(JSON.stringify(result), '[]');

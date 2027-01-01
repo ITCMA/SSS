@@ -511,3 +511,14 @@ svg.chart2 .gridl { stroke: var(--border); stroke-dasharray: 2 3; } svg.chart2 .
 .cfg-edit label { display:grid; gap:.2rem }
 .cfg-edit textarea, .cfg-edit input:not([type=checkbox]) { width:100%; min-width:8rem; box-sizing:border-box }
 #cfg-preview { white-space:pre-wrap; overflow-wrap:anywhere; max-height:22rem; overflow:auto }
+
+#cfg-workspace { margin-block: 1rem; }
+#cfg-resources { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; padding-inline-start: 1.3rem; }
+.cfg-field { padding: .8rem 0; border-top: 1px solid var(--border, #818a98); }
+.cfg-field > small { overflow-wrap: anywhere; }
+.cfg-field .cfg-edit { margin-block: .4rem; max-width: 42rem; }
+.cfg-list .rowactions { margin-block: .35rem; }
+.cfg-list .rowactions input { flex: 1; width: auto; }
+#cfg-preview, #cfg-history-diff, #diag-report, #geo-diagnosis { white-space: pre-wrap; overflow-wrap: anywhere; }
+#diag-report { max-height: 28rem; overflow: auto; }
+#admin-summary { margin-block: .6rem; }
